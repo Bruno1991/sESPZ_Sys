@@ -32,7 +32,7 @@ static void tirarPwm(int n) {
   canalPwm[n] = -1;
 }
 
-JsonDocument pinosLivres() {
+static JsonDocument pinosLivres() {
   JsonDocument j;
   JsonArray s = j["saida"].to<JsonArray>();
   for (int p : SAIDAS) s.add(p);

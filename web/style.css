@@ -32,7 +32,6 @@ main.tabs > #panel { flex: 1; min-height: 0; overflow: auto; padding: 14px; outl
 dialog.box { border: 0; padding: 3px; margin: auto; width: min(460px, calc(100vw - 24px)); overflow: visible; color: var(--window-fg); }
 dialog.box[open] { display: flex; flex-direction: column; }
 dialog.box .window-body { overflow: auto; max-height: calc(100vh - 80px); }
-dialog.box .rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: 2px 12px; margin-top: 8px; }
 dialog.box::backdrop { background: rgb(0 20 80 / .35); }
 .ask { display: flex; gap: 14px; align-items: flex-start; }
 .ask > div { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
@@ -55,13 +54,10 @@ legend { font-weight: bold; }
 .row > .grow { flex: 1; min-width: 180px; }
 .row > .grow > input { width: 100%; }
 td.fit > .row { flex-wrap: nowrap; }
-.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 8px 18px; align-items: start; }
 .field label { display: block; margin-bottom: 2px; overflow-wrap: anywhere; }
 .field input, .field select { width: 100%; }
 .field small, .checkbox-row small { display: block; color: var(--muted); font-size: 12px; }
 details > summary { cursor: pointer; color: var(--link); padding: 4px 0 8px; }
-.apply { position: sticky; bottom: -14px; margin: 12px -14px -14px; padding: 10px 14px; background: #ece9d8; border-top: 1px solid #d0d0bf; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
-.apply .muted { flex: 1; }
 :is(button, input, select, summary, a, tr, [tabindex="0"]):focus-visible { outline: 1px dotted #000; outline-offset: 1px; }
 
 /* ---------- painel de tarefas do Explorer ---------- */
@@ -76,10 +72,6 @@ button.link:focus-visible { outline: 1px dotted #000; }
 button.link:disabled { color: #8d97b5; cursor: default; }
 button.link:disabled .ico { filter: grayscale(1); opacity: .55; }
 button.link[aria-current=true] { font-weight: bold; color: #0c327d; background: #fff; border-radius: 3px; padding: 3px 5px; }
-.lamp { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; background: #a5a5a5; border: 1px solid #6c6c6c; }
-.lamp.running { background: #35c435; border-color: #1a7a1a; }
-.lamp.starting, .lamp.stopping { background: #f3b52a; border-color: #94690a; }
-.lamp.crashed, .lamp.orphan { background: #e0321c; border-color: #8d1608; }
 dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -99,23 +91,17 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .detailed tr.off .name { color: #8c8a7c; }
 .detailed .muted { font-size: 12px; }
 .empty { padding: 16px; text-align: center; color: var(--muted); }
-.drop { border: 2px dashed #7f9db9; background: #fff; padding: 12px; text-align: center; margin-bottom: 12px; }
-.drop.over { background: #dfe9fb; border-color: #316ac5; }
 .console { display: flex; flex-direction: column; height: 100%; min-height: 260px; gap: 8px; }
 #log { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 8px; background: #000; color: #d8d8d8; border: 2px inset #ece9d8; font: 13px/1.4 "Lucida Console", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #log:focus-visible { outline: 1px dotted #fff; outline-offset: -3px; }
 
 .net { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 12px; }
-.net > .wide { grid-column: span 2; overflow-x: auto; }
-@media (max-width: 1100px) { .net > .wide { grid-column: 1 / -1; } }
 .net legend { gap: 6px; }
-.probs { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; margin-top: 8px; font-size: 12px; }
 
 /* ---------- balões ---------- */
 #balloons { position: fixed; right: 18px; bottom: 34px; width: min(330px, calc(100vw - 36px)); display: grid; gap: 8px; z-index: 5; }
 .balloon { display: flex; gap: 8px; align-items: flex-start; background: #ffffe1; color: #000; border: 1px solid #000; border-radius: 7px; padding: 8px 10px; box-shadow: 2px 2px 4px rgb(0 0 0 / .35); }
 .balloon > div { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
-.balloon .progress-bar { margin-top: 5px; }
 .balloon button { all: unset; cursor: pointer; padding: 0 5px; font-weight: bold; }
 .balloon button::after { display: none !important; }
 .balloon button:focus-visible { outline: 1px dotted #000; }
@@ -137,7 +123,6 @@ dd { margin: 0; overflow-wrap: anywhere; }
   input[type=checkbox] { zoom: 1.5; }
   .checkbox-row input { margin-top: 1px; }
   .checkbox-row { padding: 7px 0; }
-  .apply { bottom: 0; }
   .status-bar .leave { display: inline-flex !important; }
   .console { height: 65vh; }
   .detailed thead { display: none; }

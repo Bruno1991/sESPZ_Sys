@@ -53,7 +53,6 @@ bool bleConectado();
 using Args = JsonArrayConst;
 bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro);
 void soltarPinos();      // a última sessão saiu: tudo volta a entrada
-JsonDocument pinosLivres();
 
 void iniciarIr();
 bool chamarIr(const char *fn, Args a, JsonVariant valor, String &erro);
