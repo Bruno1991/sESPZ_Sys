@@ -1,4 +1,8 @@
 # Auditoria de Código Legado
+
+> **HISTÓRICO (0.2.0).** Este documento é de 20/12/2026, da arquitetura anterior (motores + lógica no telefone). A
+> partir da 0.4.0 o ESPZ é uma suíte de ferramentas nativas (ver [STANDARDS.md](STANDARDS.md) e [REFACTOR_PLAN.md](REFACTOR_PLAN.md)).
+> Mantido só como registro.
 Data: 2026-12-20 | Escopo: projeto inteiro (sobras da 0.1.x: display, encoder, SD, Lua) | Linha de base dos testes:
 - `node --test testes/ir.test.js`: 9/9.
 - Android: `testDebugUnitTest` 6/6 e `lintRelease` sem avisos.

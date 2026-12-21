@@ -1,4 +1,8 @@
 # Relatório de Auditoria
+
+> **HISTÓRICO (0.2.0).** Este documento é de 20/12/2026, da arquitetura anterior (motores + lógica no telefone). A
+> partir da 0.4.0 o ESPZ é uma suíte de ferramentas nativas (ver [STANDARDS.md](STANDARDS.md) e [REFACTOR_PLAN.md](REFACTOR_PLAN.md)).
+> Mantido só como registro.
 Data: 2026-12-20 | Escopo: firmware/, web/, android/ (arquitetura 0.2.0, sem display) | Foco: tudo | Commit: d697432 + alterações não commitadas da 0.2.0
 
 ## Resumo
