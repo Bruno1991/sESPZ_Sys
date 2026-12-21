@@ -1,20 +1,27 @@
 # Protocolo ESPZ
 
-O ESPZ é uma suíte de ferramentas que **rodam nativas no ESP32**. O app (Android por Bluetooth, ou a página web pela
-rede de casa) é só o display e o armazenamento: desenha o que o aparelho manda, reenvia os toques como `chamar` e
-guarda os dados. O catálogo das ferramentas vem do firmware (`sistema.catalogo`). Os dois transportes falam com o
-aparelho pelas **mesmas mensagens JSON**, só muda o meio.
+O ESPZ é uma suíte de ferramentas que **rodam nativas no ESP32**. O app (Android por Bluetooth ou USB, ou a página
+web pela rede de casa ou pelo servidor do PC) é só o display e o armazenamento: desenha o que o aparelho manda,
+reenvia os toques como `chamar` e guarda os dados. O catálogo das ferramentas vem do firmware (`sistema.catalogo`).
+Os transportes falam com o aparelho pelas **mesmas mensagens JSON**, só muda o meio.
 
 ## Transportes
 
 | Transporte | Como | Quem usa |
 |---|---|---|
-| WebSocket | `ws://<ip>/ws` (ou `ws://espz.local/ws`), uma mensagem JSON por quadro de texto | página web servida pelo próprio ESP32 em `http://espz.local` |
+| WebSocket | `ws://<ip>/ws` (ou `ws://espz.local/ws`), uma mensagem JSON por quadro de texto | página web servida pelo próprio ESP32 em `http://espz.local`, ou pelo servidor do PC (`servidor/`) |
 | Bluetooth LE | serviço Nordic UART: `6e400001-b5a3-f393-e0a9-e50e24dcca9e`; o app escreve no RX `6e400002-…` (escrita sem resposta) e recebe notificações do TX `6e400003-…`. Nome anunciado: `ESPZ` | app Android |
+| USB serial | porta UART do ESP (CP2102) a 115200; **uma mensagem JSON por linha** (terminada em `\n`). Linhas que não começam com `{` são comandos de serviço da serial (`estado`, `log`, `apagar pin`…), não protocolo | servidor do PC (`servidor/`) e, no Android, cabo OTG |
+
+**USB serial**: é o transporte que não cai na captura do ESPZcrack (o Bluetooth é desligado durante a captura). O
+servidor do PC (`servidor/espz_servidor.py`) abre a COM, serve a página `web/` e faz a ponte WebSocket↔serial; no
+Android, o cabo OTG faz o mesmo papel do Bluetooth. Como a USB não avisa quando o cabo sai, o cliente manda
+`{"t":"sair"}` ao desconectar para o ESP liberar a sessão (o servidor do PC manda sozinho ao abrir e ao fechar o
+navegador).
 
 **Pedaços no Bluetooth**: cada pacote BLE começa com 1 byte de controle; o resto é um pedaço do texto UTF-8 da
 mensagem. Bit 0 do controle = 1: "continua no próximo pacote"; = 0: "último pedaço" (a mensagem está completa). O
-tamanho do pedaço é `MTU − 3 − 1`; o app pede MTU 247. Mensagem máxima: 8192 bytes (nos dois transportes). Pacotes de uma mensagem chegam em
+tamanho do pedaço é `MTU − 3 − 1`; o app pede MTU 247. Mensagem máxima: 8192 bytes (em todos os transportes). Pacotes de uma mensagem chegam em
 ordem e não se misturam com os de outra (um remetente manda uma mensagem por vez). Se o aparelho não consegue
 terminar uma mensagem, manda um pacote vazio com o bit 0 em 0: o app descarta o que juntou (vira JSON inválido).
 
@@ -36,8 +43,9 @@ Toda conexão começa com a entrada. Antes dela, só `entrar` e `criar_pin` são
 Regras da entrada:
 - PIN vazio ou fora do formato é recusado com `pin` sem contar como tentativa: o app sem PIN guardado manda
   `"pin":""` só para saber se o aparelho já tem dono.
-- Quem conecta e não entra em **60 s** é desconectado. A vaga do Bluetooth é só dele; com a rede cheia, sai a
-  conexão que está há mais tempo sem entrar.
+- Quem conecta e não entra em **60 s** é desconectado. A vaga do Bluetooth é só dele e a da USB é só dela; com a
+  rede cheia, sai a conexão que está há mais tempo sem entrar. A USB não é derrubada pelo prazo (ela só sai no
+  `{"t":"sair"}`).
 - Trocar ou apagar o PIN derruba todas as outras sessões.
 - No WebSocket, um `Origin` diferente de `http://espz.local` e `http://<ip do aparelho>` é recusado no handshake.
 - Nada é cifrado (nem o Bluetooth nem o `ws://`): use em casa.

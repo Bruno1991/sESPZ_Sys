@@ -15,8 +15,9 @@ void registrar(const char *fmt, ...);  // serial e console dos apps. Nunca regis
 void enviarHistorico(std::function<void(const char *)> f);
 
 // ---- sessao.cpp: conexões, PIN, chamadas e eventos
-// Canal: id do cliente WebSocket, ou CANAL_BLE para o Bluetooth.
+// Canal: id do cliente WebSocket, CANAL_BLE para o Bluetooth, ou CANAL_SERIAL para a USB (servidor do PC / OTG).
 constexpr uint32_t CANAL_BLE = 0x80000001;
+constexpr uint32_t CANAL_SERIAL = 0x80000002;
 void iniciarSessoes();
 void chegou(uint32_t canal, const char *txt, size_t n);  // qualquer tarefa
 void abriu(uint32_t canal);                               // qualquer tarefa

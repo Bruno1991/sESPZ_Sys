@@ -25,6 +25,7 @@ Rodar na raiz (Git Bash). PlatformIO e esptool ficam no `.venv`; toolchains em `
 .venv/Scripts/pio run -d firmware                                   # compilar (gera firmware/src/web_embutida.h)
 .venv/Scripts/pio run -d firmware -t upload --upload-port COM3      # gravar
 ESPZ_PIN=<pin> .venv/Scripts/python testes/protocolo.py <ip>        # protocolo contra o aparelho (LED, crack)
+.venv/Scripts/python servidor/espz_servidor.py                      # app no PC pela USB (http://localhost:8765)
 cd android && JAVA_HOME=/c/dev/jdk-17.0.2 ./gradlew testDebugUnitTest assembleRelease lintRelease
 ```
 
@@ -52,10 +53,15 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
 - **Página** (`web/`):
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.
-  - `app.js` escolhe o transporte: `window.EspzNativo` existe → Bluetooth do app; senão, WebSocket em `location.host`.
+  - `app.js` escolhe o transporte: `window.EspzNativo` existe → ponte nativa do app; senão, WebSocket em `location.host`.
   - `ferramentas.js` monta o menu a partir do catálogo que o firmware manda (`sistema.catalogo`) e tem a UI e o
     fluxo de cada ferramenta (ESPZcrack: varredura, escolha do alvo, captura, progresso/resultado e `.hc22000`).
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
+- **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
+  `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma
+  mensagem JSON por linha). É o transporte que não cai na captura do ESPZcrack. Guarda todo o tráfego e os erros de
+  JS do app num SQLite (`espz_log.sqlite`, fora do git) visível em `/logs`. Pare o servidor antes de gravar o
+  firmware (segura a COM). WebSocket feito à mão (RFC 6455) para reaproveitar a página sem alterá-la.
 - **Android** (`android/`, `br.saile.espz`):
   - Uma Activity com WebView (`WebViewAssetLoader`, `https://appassets.androidplatform.net/web/`) e `PonteJs` (`EspzNativo`).
   - `Ble.kt`: último endereço primeiro, depois procura; MTU 247, fila de escrita.
@@ -71,7 +77,9 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
     GPIO7 (flash), travando o chip.
   - PWM só em canais LEDC pares, porque o par 2k/2k+1 divide o timer.
 - **Sessões:**
-  - `sessoes[0]` é reservada ao Bluetooth.
+  - `sessoes[0]` é reservada ao Bluetooth e `sessoes[1]` à USB (serial); a rede usa de `[2]` em diante. A sessão
+    da USB se registra sozinha na primeira mensagem (não tem `abriu`) e só sai no `{"t":"sair"}` (a USB não avisa
+    queda, e `conferirConexoes` não a derruba pelo prazo).
   - Quem não entra em `ENTRAR_MS` (60 s) cai; com a rede cheia, sai quem está há mais tempo sem entrar.
   - Trocar ou apagar o PIN derruba as outras sessões.
   - PIN vazio ou fora do formato não conta como tentativa errada.

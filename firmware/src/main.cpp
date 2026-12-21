@@ -86,9 +86,13 @@ static void cuidarSerial() {
   while (Serial.available()) {
     char ch = Serial.read();
     if (ch == '\n' || ch == '\r') {
-      if (linha.length()) executar(linha);
+      // Linha começando com '{' é mensagem do protocolo (servidor do PC / OTG); o resto são comandos de serviço.
+      if (linha.length()) {
+        if (linha[0] == '{') chegou(CANAL_SERIAL, linha.c_str(), linha.length());
+        else executar(linha);
+      }
       linha = "";
-    } else if (linha.length() < 300) {
+    } else if (linha.length() < MAX_MENSAGEM) {
       linha += ch;
     }
   }

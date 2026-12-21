@@ -104,9 +104,9 @@ struct Sessao {
   bool entrou;
   uint32_t desde;  // millis() da conexão: quem não entra em ENTRAR_MS é derrubado
 };
-// sessoes[0] é sempre do Bluetooth: a rede não consegue tomar a vaga dele. As outras são da rede, com folga para
-// quem ainda não entrou.
-static Sessao sessoes[MAX_CONEXOES + 2];
+// sessoes[0] é sempre do Bluetooth e sessoes[1] sempre da USB (serial): a rede não toma essas vagas. As outras são
+// da rede, com folga para quem ainda não entrou.
+static Sessao sessoes[MAX_CONEXOES + 3];
 static bool mandarEstado = false;
 static uint32_t canalAtual = 0;  // quem fez a chamada em andamento
 
@@ -124,7 +124,10 @@ int conectados() {
 
 static void enviar(uint32_t canal, const String &s) {
   if (canal == CANAL_BLE) bleEnviar(s);
-  else wsEnviar(canal, s);
+  else if (canal == CANAL_SERIAL) {  // uma mensagem JSON por linha; o servidor do PC separa pelo '{' inicial
+    Serial.print(s);
+    Serial.print('\n');
+  } else wsEnviar(canal, s);
 }
 
 static void enviarJson(uint32_t canal, JsonDocument &j) {
@@ -199,13 +202,14 @@ static void entrou(Sessao &s) {
     enviarJson(s.canal, m);
   });
   enviarEstado(s.canal);
-  registrar("entrou: %s", s.canal == CANAL_BLE ? "Bluetooth" : "rede");
+  registrar("entrou: %s", s.canal == CANAL_BLE ? "Bluetooth" : s.canal == CANAL_SERIAL ? "USB" : "rede");
   estadoMudou();
   crackReenviar();  // se uma captura terminou enquanto o BLE estava caído, reentrega o resultado
 }
 
 static void fecharCanal(uint32_t canal) {
   if (canal == CANAL_BLE) bleFechar();
+  else if (canal == CANAL_SERIAL) { /* a serial não fecha: o PC manda {"t":"sair"} ao desconectar o navegador */ }
   else wsFechar(canal);
 }
 
@@ -214,7 +218,7 @@ static void sair(Sessao &s) {
   uint32_t canal = s.canal;
   s = {0, false, 0};
   if (!estava) return;
-  registrar("saiu: %s", canal == CANAL_BLE ? "Bluetooth" : "rede");
+  registrar("saiu: %s", canal == CANAL_BLE ? "Bluetooth" : canal == CANAL_SERIAL ? "USB" : "rede");
   if (!conectados()) ninguemMais();
   estadoMudou();
 }
@@ -233,8 +237,12 @@ static Sessao *vaga(uint32_t canal) {
     if (sessoes[0].canal) sair(sessoes[0]);
     return &sessoes[0];
   }
+  if (canal == CANAL_SERIAL) {
+    if (sessoes[1].canal) sair(sessoes[1]);
+    return &sessoes[1];
+  }
   Sessao *velha = nullptr;
-  for (size_t i = 1; i < sizeof sessoes / sizeof sessoes[0]; i++) {
+  for (size_t i = 2; i < sizeof sessoes / sizeof sessoes[0]; i++) {
     Sessao &s = sessoes[i];
     if (!s.canal) return &s;
     if (!s.entrou && (!velha || millis() - s.desde > millis() - velha->desde)) velha = &s;
@@ -315,10 +323,21 @@ static void chamar(uint32_t canal, JsonDocument &j) {
 
 static void mensagem(uint32_t canal, const char *txt) {
   Sessao *s = achar(canal);
+  // A serial não tem "abriu": registra a sessão sozinha na primeira mensagem que chega pela USB.
+  if (!s && canal == CANAL_SERIAL) {
+    s = vaga(CANAL_SERIAL);
+    if (s) *s = {CANAL_SERIAL, false, millis()};
+  }
   if (!s) return;
   JsonDocument j;
   if (deserializeJson(j, txt)) return;
   const char *t = j["t"] | "";
+  // O cliente avisa que saiu (o PC manda ao desconectar o navegador): derruba a sessão em qualquer transporte.
+  if (!strcmp(t, "sair")) {
+    fecharCanal(canal);
+    sair(*s);
+    return;
+  }
   if (s->entrou) {
     if (!strcmp(t, "chamar")) chamar(canal, j);
     return;
@@ -348,6 +367,8 @@ static void conferirConexoes() {
   quando = millis();
   for (Sessao &s : sessoes) {
     if (!s.canal) continue;
+    // A USB não tem como avisar que caiu: fica viva até o PC mandar {"t":"sair"} e não é derrubada pelo prazo.
+    if (s.canal == CANAL_SERIAL) continue;
     bool existe = s.canal == CANAL_BLE ? bleConectado() : wsExiste(s.canal);
     if (!existe) sair(s);
     else if (!s.entrou && millis() - s.desde >= ENTRAR_MS) {

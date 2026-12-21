@@ -3,3 +3,4 @@
 firmware/.pio/
 __pycache__/
 firmware/src/web_embutida.h
+servidor/*.sqlite
