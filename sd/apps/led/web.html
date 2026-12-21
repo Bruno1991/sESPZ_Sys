@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LED da placa</title>
+  <link rel="stylesheet" href="/xp.css">
+  <link rel="stylesheet" href="/programa.css">
+</head>
+<body>
+  <h1>LED da placa</h1>
+  <fieldset>
+    <legend>Modo</legend>
+    <div class="row">
+      <button type="button" data-modo="desligado">Desligar</button>
+      <button type="button" data-modo="ligado">Ligar</button>
+      <button type="button" data-modo="piscando">Piscar</button>
+    </div>
+    <p id="estado" class="muted">Esperando o aparelho…</p>
+  </fieldset>
+  <fieldset>
+    <legend>Velocidade do pisca</legend>
+    <label for="intervalo">Intervalo: <b id="ms">500</b> ms</label>
+    <input id="intervalo" type="range" min="100" max="2000" step="50" value="500">
+  </fieldset>
+  <script src="/ponte.js"></script>
+  <script src="web.js"></script>
+</body>
+</html>

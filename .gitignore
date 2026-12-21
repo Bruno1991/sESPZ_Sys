@@ -1,0 +1,5 @@
+.venv/
+.platformio/
+firmware/.pio/
+*.exe
+__pycache__/

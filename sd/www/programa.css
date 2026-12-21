@@ -1,0 +1,13 @@
+/* Base das páginas dos programas (/apps/<id>/web.html), junto com /xp.css: o mesmo tema do painel. */
+:root { color-scheme: light; --muted: #5a5a50; font: 13px/1.45 Tahoma, Verdana, "Segoe UI", sans-serif; }
+body { margin: 0; padding: 12px; background: #ece9d8; }
+h1, h2, p { margin: 0 0 8px; }
+h1 { font-size: 18px; color: #003399; }
+.muted { color: var(--muted); }
+fieldset { padding: 8px 12px 12px; margin: 0 0 12px; min-width: 0; }
+legend { font-weight: bold; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { min-height: 25px; padding: 3px 12px 4px; min-width: 76px; }
+input:not([type=checkbox]), select { min-height: 23px; padding: 1px 4px; }
+.grande { font-size: 32px; font-weight: bold; color: #003399; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { button, input:not([type=checkbox]), select { min-height: 36px; font-size: 16px; } }
