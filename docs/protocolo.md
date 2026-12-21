@@ -16,8 +16,9 @@ Os transportes falam com o aparelho pelas **mesmas mensagens JSON**, só muda o 
 **USB serial**: é o transporte que não cai na captura do ESPZcrack (o Bluetooth é desligado durante a captura). O
 servidor do PC (`servidor/espz_servidor.py`) abre a COM, serve a página `web/` e faz a ponte WebSocket↔serial; no
 Android, o cabo OTG faz o mesmo papel do Bluetooth. Como a USB não avisa quando o cabo sai, o cliente manda
-`{"t":"sair"}` ao desconectar para o ESP liberar a sessão (o servidor do PC manda sozinho ao abrir e ao fechar o
-navegador).
+`{"t":"sair"}` ao desconectar para o ESP liberar a sessão e envia `{"t":"ping"}` periodicamente (a cada 5 s) enquanto
+há sessão ativa; se o aparelho ficar **20 s** sem receber nenhuma mensagem pela serial (`SERIAL_TIMEOUT_MS`), encerra
+a sessão automaticamente.
 
 **Pedaços no Bluetooth**: cada pacote BLE começa com 1 byte de controle; o resto é um pedaço do texto UTF-8 da
 mensagem. Bit 0 do controle = 1: "continua no próximo pacote"; = 0: "último pedaço" (a mensagem está completa). O
@@ -44,15 +45,28 @@ Regras da entrada:
 - PIN vazio ou fora do formato é recusado com `pin` sem contar como tentativa: o app sem PIN guardado manda
   `"pin":""` só para saber se o aparelho já tem dono.
 - Quem conecta e não entra em **60 s** é desconectado. A vaga do Bluetooth é só dele e a da USB é só dela; com a
-  rede cheia, sai a conexão que está há mais tempo sem entrar. A USB não é derrubada pelo prazo (ela só sai no
-  `{"t":"sair"}`).
+  rede cheia, sai a conexão que está há mais tempo sem entrar. Na USB, após entrar, a sessão também expira por
+  inatividade após **20 s** sem tráfego (mantida viva via `{"t":"ping"}` → `{"t":"pong"}`) ou ao receber
+  `{"t":"sair"}`.
 - Trocar ou apagar o PIN derruba todas as outras sessões.
 - No WebSocket, um `Origin` diferente de `http://espz.local` e `http://<ip do aparelho>` é recusado no handshake.
 - Nada é cifrado (nem o Bluetooth nem o `ws://`): use em casa.
 
 O PIN tem 6 números e fica na memória do ESP32. Sem PIN (aparelho novo ou depois de segurar o botão **BOOT** da placa
 por 5 s, que apaga PIN e Wi-Fi), o primeiro que criar vira o dono. Logo depois de entrar, o aparelho manda o `estado` e
-o histórico (`log`).
+o histórico agregado (`{"t":"historico","linhas":[...]}` — dividido em lotes para respeitar o limite de 8192 bytes;
+novas linhas em tempo real chegam via `{"t":"log","linha":...}`).
+
+## Keepalive / Heartbeat (`CANAL_SERIAL`)
+
+```json
+→ {"t":"ping"}
+← {"t":"pong"}
+```
+
+Qualquer mensagem recebida na serial renova o temporizador de atividade da sessão (`20 s`). O servidor PC e o cliente
+Android OTG enviam `{"t":"ping"}` a cada `5 s` enquanto a sessão está aberta; mensagens `{"t":"pong"}` são apenas de
+observabilidade e podem ser ignoradas silenciosamente pelo cliente.
 
 ## Chamadas
 
@@ -95,9 +109,11 @@ entrada e a captura do ESPZcrack para.
 ← {"t":"evento","mod":"crack","nome":"redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
 ← {"t":"evento","mod":"crack","nome":"capturando","dados":{"ssid":"Casa","canal":6,"segundos":60}}   o BT vai cair já já
 ← {"t":"evento","mod":"crack","nome":"progresso","dados":{"pacotes":312,"doAlvo":40,"eapol":2,"segundos":18,"rodando":true}}
-← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","rede":"Casa","pacotes":420,"doAlvo":420,"eapol":2}}
+← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","rede":"Casa","segundos":18,"pacotes":420,"doAlvo":420,"eapol":2}}
 ← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
+← {"t":"historico","linhas":["12s ESPZ 0.4.0 pronto","..."]}        enviado ao autenticar
 ← {"t":"log","linha":"12s Wi-Fi conectado: http://10.9.21.14"}
+← {"t":"pong"}                                                      resposta a {"t":"ping"}
 ```
 
 ## Ferramentas

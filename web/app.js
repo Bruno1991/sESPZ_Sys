@@ -1,18 +1,17 @@
 'use strict';
-// App do ESPZ: a mesma página roda no navegador (WebSocket, servida pelo próprio aparelho) e no app Android
-// (Bluetooth, pela ponte EspzNativo). Moldura e componentes do Craft Panel (tema XP). Contrato: docs/protocolo.md.
+// App do ESPZ: a mesma página roda no navegador (WebSocket, pelo aparelho ou servidor PC) e no app Android
+// (Bluetooth/OTG, pela ponte EspzNativo). Moldura e componentes do tema XP (xp.css). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-// As ferramentas (ESPZcrack, Pinos) são categorias dentro de Ferramentas (ver web/ferramentas.js), não abas próprias.
-const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
-const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null };
+const TABS = [['crack', 'ESPZcrack', 'wifi'], ['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
+const state = { estado: null, tab: 'crack', notes: [], log: [], entrou: false, redes: null, ferr: null, crack: null };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
 const PINOS = [
   [2, 'LED azul da placa · livre no módulo pino', 'livre'], [4, 'Livre', 'livre'], [13, 'Livre', 'livre'], [14, 'Livre', 'livre'],
   [17, 'Livre', 'livre'], [32, 'Livre · analógico', 'livre'], [33, 'Livre · analógico', 'livre'],
   [36, 'Livre · só entrada, analógico', 'livre'], [39, 'Livre · só entrada, analógico', 'livre'],
-  [25, 'Livre (era infravermelho)', 'livre'], [35, 'Livre · só entrada, analógico (era infravermelho)', 'livre'],
+  [25, 'Não habilitado no módulo pino (era infravermelho)', 'ocupado'], [35, 'Não habilitado no módulo pino (era infravermelho)', 'ocupado'],
   [34, 'Bateria (divisor 100k/100k)', 'ocupado'],
   [18, 'Reservado: CC1101 SCK (sub-GHz)', 'reserva'], [19, 'Reservado: CC1101 MISO', 'reserva'], [23, 'Reservado: CC1101 MOSI', 'reserva'],
   [5, 'Reservado: CC1101 CS', 'reserva'], [27, 'Reservado: CC1101 GDO0', 'reserva'], [26, 'Reservado: CC1101 GDO2', 'reserva'],
@@ -63,6 +62,7 @@ const fmt = (v) => (typeof v === 'number' ? v.toLocaleString('pt-BR', { maximumF
 const pairs = (rows) => el('dl', {}, rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, fmt(v))]));
 const kb = (n) => `${fmt(n / 1024)} KB`;
 const duracao = (s) => (s < 120 ? `${s} s` : s < 7200 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
+const meioConexao = () => (window.__ESPZ_PC__ ? 'USB (PC)' : (NATIVO ? 'Bluetooth' : 'Rede'));
 
 // ---------- janelas de diálogo ----------
 function openBox(title, build) {
@@ -113,9 +113,14 @@ function drawBalloons() {
   $('balloons').replaceChildren(...state.notes.map((n) => el('div', { className: 'balloon' }, icon(n.ico), el('div', {}, n.text), close(n))));
 }
 
-// ---------- conexão: WebSocket no navegador, Bluetooth no app ----------
+// ---------- conexão: WebSocket no navegador, Bluetooth/OTG no app ----------
+let piscarTimer = null;
+function limparPiscar() {
+  if (piscarTimer) { clearInterval(piscarTimer); piscarTimer = null; }
+}
+
 const conexao = {
-  ws: null, aberta: false, ultimoId: 0, pendentes: new Map(), ouvintes: {},
+  ws: null, aberta: false, entradaRespondida: false, ultimoId: 0, pendentes: new Map(), ouvintes: {},
 
   enviar(msg) {
     const s = JSON.stringify(msg);
@@ -140,6 +145,7 @@ const conexao = {
   receber(texto) {
     let m;
     try { m = JSON.parse(texto); } catch { return; }
+    if (m.t === 'pong') return;
     if (m.t === 'entrou') return aoEntrar(m);
     if (m.t === 'resposta') {
       const p = this.pendentes.get(m.id);
@@ -149,6 +155,7 @@ const conexao = {
       return m.ok ? p.resolve(m.valor) : p.reject(new Error(m.erro || 'Falhou'));
     }
     if (m.t === 'estado') return onState(m);
+    if (m.t === 'historico') { (m.linhas || []).forEach((l) => addLog(String(l))); return; }
     if (m.t === 'log') return addLog(m.linha);
     if (m.t === 'evento') for (const f of this.ouvintes[`${m.mod}/${m.nome}`] || []) f(m.dados || {});
   },
@@ -157,25 +164,34 @@ const conexao = {
     this.aberta = true;
     const pin = localStorage.getItem('espz-pin');
     if (pin) return this.enviar({ t: 'entrar', pin });
-    // Sem PIN guardado, a primeira resposta diz se o aparelho já tem dono. Se a tela do PIN já está aberta
-    // (a conexão caiu e voltou), não apaga o que a pessoa está digitando.
-    if ($('login').hidden || !this.perguntou) { this.perguntou = true; this.enviar({ t: 'entrar', pin: '' }); }
+    // Sem PIN guardado, pergunta ao aparelho se já tem dono. Só evita reenviar se a tela do PIN já recebeu
+    // resposta e a pessoa pode estar digitando (ex.: após queda e reconexão).
+    if ($('login').hidden || !this.entradaRespondida) {
+      this.entradaRespondida = false;
+      this.enviar({ t: 'entrar', pin: '' });
+    }
   },
 
   aoFechar() {
     this.aberta = false;
     state.entrou = false;
+    limparPiscar();
     for (const p of this.pendentes.values()) { clearTimeout(p.timer); p.reject(new Error('Conexão caiu')); }
     this.pendentes.clear();
+    if (!this.entradaRespondida && !$('login').hidden && !NATIVO) {
+      $('login-texto').textContent = 'Conexão perdida. Reconectando ao ESPZ…';
+    }
   },
 };
 const chamar = (...a) => conexao.chamar(...a);
 
-// Navegador: a página vem do próprio ESPZ e só conversa com ele (o PIN guardado nunca vai para outro endereço).
+let wsBackoff = 1000;
+let wsTimer = null;
 function conectarWs() {
+  if (wsTimer) { clearTimeout(wsTimer); wsTimer = null; }
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   conexao.ws = ws;
-  ws.onopen = () => conexao.aoAbrir();
+  ws.onopen = () => { wsBackoff = 1000; conexao.aoAbrir(); };
   ws.onmessage = (event) => conexao.receber(event.data);
   ws.onclose = () => {
     if (conexao.ws !== ws) return;
@@ -183,8 +199,16 @@ function conectarWs() {
     const estava = state.entrou;
     conexao.aoFechar();
     if (estava) setStatus('Sem conexão: tentando de novo…');
-    setTimeout(conectarWs, 2000);
+    const espera = wsBackoff;
+    wsBackoff = Math.min(wsBackoff * 2, 8000);
+    wsTimer = setTimeout(conectarWs, espera);
   };
+}
+
+let bleBackoff = 1000;
+let bleReconTimer = null;
+function limparBleRecon() {
+  if (bleReconTimer) { clearTimeout(bleReconTimer); bleReconTimer = null; }
 }
 
 // App Android: a ponte chama window.espzNativo.receber(json) e .status(s).
@@ -195,12 +219,33 @@ window.espzNativo = {
       || (s.startsWith('erro:') ? s.slice(5) : s);
     $('conectar-status').textContent = txt;
     $('conectar-botao').disabled = s === 'procurando' || s === 'conectando' || s === 'conectado';
-    if (s === 'conectado') return conexao.aoAbrir();
+    if (s === 'conectado') {
+      bleBackoff = 1000;
+      limparBleRecon();
+      return conexao.aoAbrir();
+    }
     if (s === 'desconectado' || s.startsWith('erro:')) {
       const estava = state.entrou;
+      const cap = state.crack?.captura;
+      const quedaEsperada = s === 'desconectado' && cap?.rodando && cap?.btVaiCair;
       conexao.aoFechar();
-      // Caiu enquanto a pessoa digitava o PIN (o aparelho derruba quem não entra em 1 minuto): reconecta sem sair da tela.
-      if (s === 'desconectado' && !estava && !$('login').hidden) return NATIVO.conectar();
+      if (quedaEsperada) {
+        limparTimersCaptura();
+        mostrar('conectar');
+        $('conectar-status').textContent = 'Bluetooth pausado durante a captura (~60s). Reconecte ao terminar.';
+        return;
+      }
+      // Caiu enquanto a pessoa digitava o PIN: reconecta com backoff exponencial (1s -> 8s) sem sair da tela.
+      if (s === 'desconectado' && !estava && !$('login').hidden) {
+        limparBleRecon();
+        const espera = bleBackoff;
+        bleBackoff = Math.min(bleBackoff * 2, 8000);
+        bleReconTimer = setTimeout(() => {
+          bleReconTimer = null;
+          if (!$('login').hidden && !state.entrou) NATIVO.conectar();
+        }, espera);
+        return;
+      }
       mostrar('conectar');
       if (estava) balloon('Bluetooth desconectado.', 'error');
     }
@@ -239,8 +284,11 @@ $('login').addEventListener('submit', (event) => {
 });
 
 function aoEntrar(m) {
+  conexao.entradaRespondida = true;
   if (m.ok) {
     state.entrou = true;
+    bleBackoff = 1000;
+    limparBleRecon();
     if (conexao.pinTentado) {
       if ($('login-lembrar').checked) localStorage.setItem('espz-pin', conexao.pinTentado);
       else localStorage.removeItem('espz-pin');
@@ -262,12 +310,22 @@ function aoEntrar(m) {
 function sair() {
   localStorage.removeItem('espz-pin');
   state.entrou = false;
+  conexao.entradaRespondida = true;
+  limparPiscar();
+  limparTimersCaptura();
+  limparTimerHc();
+  limparBleRecon();
+  bleBackoff = 1000;
   if (NATIVO) { NATIVO.desconectar(); mostrar('conectar'); return; }
   if (conexao.ws) { conexao.ws.close(); }
   mostrarLogin();
 }
 
-$('conectar-botao').addEventListener('click', () => NATIVO?.conectar());
+$('conectar-botao').addEventListener('click', () => {
+  limparBleRecon();
+  bleBackoff = 1000;
+  NATIVO?.conectar();
+});
 
 // ---------- estado ----------
 function onState(e) {
@@ -281,17 +339,18 @@ function setStatus(texto) { const s = $('status-conexao'); if (s) s.textContent 
 // ---------- moldura: tarefas, abas e barra de status ----------
 function drawFrame(force) {
   const e = state.estado || {};
-  const k = JSON.stringify([state.tab, e.versao, e.ip, e.wifi, e.ble, e.bateria === null]);
+  const k = JSON.stringify([state.tab, e.versao, e.ip, e.wifi, e.rede, e.ble, e.bateria]);
   if (!force && k === drawFrame.key) return updateStatus();
   drawFrame.key = k;
   const link = (label, ico, onclick, current) => el('button', { type: 'button', className: 'link', 'aria-current': String(!!current), onclick }, icon(ico), label);
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
+    group('Principal', 'principal', tabLink('crack')),
     group('Ferramentas', 'servers', tabLink('ferramentas')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
-      el('dt', {}, 'Conexão'), el('dd', {}, NATIVO ? 'Bluetooth' : 'Rede'),
+      el('dt', {}, 'Conexão'), el('dd', {}, meioConexao()),
       el('dt', {}, 'Firmware'), el('dd', {}, e.versao || '-'),
       el('dt', {}, 'Wi-Fi'), el('dd', {}, e.wifi ? e.rede : 'Desligado'),
       el('dt', {}, 'Bateria'), el('dd', {}, e.bateria ? `${fmt(e.bateria / 1000)} V` : 'Sem bateria'))),
@@ -315,7 +374,7 @@ function updateStatus() {
   const e = state.estado;
   if (!e || !$('status-mem')) return;
   $('status-mem').textContent = `Memória livre: ${kb(e.memoria)}`;
-  setStatus(`ESPZ ${e.versao} · ${NATIVO ? 'Bluetooth' : 'Rede'}${e.wifi ? ` · ${e.rede} · ${e.ip}` : ' · sem Wi-Fi'}`);
+  setStatus(`ESPZ ${e.versao} · ${meioConexao()}${e.wifi ? ` · ${e.rede} · ${e.ip}` : ' · sem Wi-Fi'}`);
 }
 
 const go = (tab) => { state.tab = tab; drawFrame(true); drawPanel(); };
@@ -328,9 +387,10 @@ $('tabs').addEventListener('keydown', (event) => {
 });
 
 function drawPanel() {
+  limparPiscar();
   const panel = $('panel');
   panel.replaceChildren();
-  ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ crack: drawCrack, ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
 // ---------- salvar arquivo (download no navegador; Downloads/ESPZ pelo app Android) ----------
@@ -346,18 +406,387 @@ function baixarTexto(nome, texto) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ---------- ESPZcrack (Painel Principal) ----------
+let monitorTimer = null;
+let secTimer = null;
+let hcPollTimer = null;
+
+function limparTimersCaptura() {
+  if (monitorTimer) { clearTimeout(monitorTimer); monitorTimer = null; }
+  if (secTimer) { clearInterval(secTimer); secTimer = null; }
+}
+
+function limparTimerHc() {
+  if (hcPollTimer) { clearInterval(hcPollTimer); hcPollTimer = null; }
+}
+
+const crackState = () => (state.crack ||= { redes: null, varrendo: false, alvo: null, captura: null, hc: null });
+const renderCrack = () => { if (state.tab === 'crack') drawPanel(); };
+
+function rotuloCaptura(tipo) {
+  if (tipo === 'handshake') return 'Handshake capturado!';
+  if (tipo === 'pmkid+handshake') return 'PMKID + handshake capturados!';
+  return 'PMKID capturado!';
+}
+
+function varrerRedesCrack() {
+  const f = crackState();
+  f.varrendo = true;
+  f.redes = null;
+  renderCrack();
+  chamar('crack', 'scan').catch((err) => { f.varrendo = false; renderCrack(); showError(err); });
+}
+
+function iniciarCapturaCrack(alvo) {
+  limparTimersCaptura();
+  limparTimerHc();
+  const f = crackState();
+  f.hc = null;
+  f.captura = { alvo, rodando: true, emMonitor: false, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0, resultado: null, btVaiCair: false };
+  renderCrack();
+  chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal)
+    .catch((err) => { limparTimersCaptura(); f.captura.rodando = false; renderCrack(); showError(err); });
+}
+
+async function pararCapturaCrack() {
+  limparTimersCaptura();
+  const f = crackState();
+  if (!f.captura) return;
+  f.captura.rodando = false;
+  renderCrack();
+  try { await chamar('crack', 'parar'); } catch { /* já pode ter parado */ }
+}
+
+async function iniciarHashcat(hcTexto) {
+  limparTimerHc();
+  const f = crackState();
+  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null };
+  atualizarCapturaCrack();
+  try {
+    const resp = await fetch('/crack/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hc: hcTexto }),
+    });
+    const j = await resp.json();
+    if (!resp.ok || j.erro) {
+      f.hc = { estado: 'erro', erro: j.erro || `Erro HTTP ${resp.status}`, saida: [], achou: [] };
+      atualizarCapturaCrack();
+      return;
+    }
+    f.hc.id = j.id;
+    f.hc.estado = 'rodando';
+    const consultar = async () => {
+      if (!f.hc || f.hc.id !== j.id) return limparTimerHc();
+      try {
+        const stResp = await fetch('/crack/status?id=' + encodeURIComponent(j.id));
+        const st = await stResp.json();
+        if (!f.hc || f.hc.id !== j.id) return;
+        f.hc.estado = st.estado || 'erro';
+        f.hc.segundos = st.segundos ?? 0;
+        f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
+        f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
+        if (['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado)) {
+          limparTimerHc();
+        }
+        atualizarCapturaCrack();
+      } catch (err) {
+        limparTimerHc();
+        if (f.hc) {
+          f.hc.estado = 'erro';
+          f.hc.erro = err?.message || 'Falha ao consultar hashcat.';
+          atualizarCapturaCrack();
+        }
+      }
+    };
+    hcPollTimer = setInterval(consultar, 2000);
+    consultar();
+  } catch (err) {
+    f.hc = { estado: 'erro', erro: err?.message || 'Falha ao iniciar hashcat.', saida: [], achou: [] };
+    atualizarCapturaCrack();
+  }
+}
+
+async function pararHashcat() {
+  try { await fetch('/crack/parar', { method: 'POST' }); } catch { /* ignora erro de rede */ }
+  const f = crackState();
+  if (f.hc) { f.hc.estado = 'parado'; }
+  limparTimerHc();
+  atualizarCapturaCrack();
+}
+
+conexao.ouvir('crack', 'capturando', (d) => {
+  const c = crackState().captura;
+  if (!c) return;
+  c.btVaiCair = true;
+  c.segMax = d.segundos || 60;
+  limparTimersCaptura();
+  monitorTimer = setTimeout(() => {
+    monitorTimer = null;
+    if (c.rodando && !c.emMonitor) {
+      c.emMonitor = true;
+      atualizarCapturaCrack();
+    }
+  }, 1500);
+  secTimer = setInterval(() => {
+    if (!c.rodando) return limparTimersCaptura();
+    if (c.emMonitor && c.segundos < (c.segMax || 60)) {
+      c.segundos += 1;
+      atualizarCapturaCrack();
+    }
+  }, 1000);
+  atualizarCapturaCrack();
+});
+
+conexao.ouvir('crack', 'redes', ({ redes }) => {
+  const f = crackState();
+  f.varrendo = false;
+  f.redes = (redes || []).sort((a, b) => b.rssi - a.rssi);
+  renderCrack();
+});
+
+conexao.ouvir('crack', 'progresso', (d) => {
+  const c = crackState().captura;
+  if (!c || !c.rodando) return;
+  if (monitorTimer) { clearTimeout(monitorTimer); monitorTimer = null; }
+  c.emMonitor = true;
+  c.segundos = d.segundos ?? c.segundos;
+  c.pacotes = d.pacotes ?? c.pacotes ?? 0;
+  c.doAlvo = d.doAlvo ?? c.doAlvo ?? 0;
+  c.eapol = d.eapol ?? c.eapol ?? 0;
+  atualizarCapturaCrack();
+});
+
+conexao.ouvir('crack', 'resultado', (d) => {
+  limparTimersCaptura();
+  const f = crackState();
+  let c = f.captura;
+  if (!c) {
+    c = f.captura = {
+      alvo: { ssid: d.rede || '(rede)', canal: '?', oculta: !d.rede },
+      rodando: false, emMonitor: true, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0,
+    };
+  }
+  c.rodando = false;
+  c.emMonitor = true;
+  c.resultado = d;
+  if (state.tab !== 'crack') {
+    state.tab = 'crack';
+    drawFrame(true);
+  }
+  drawPanel();
+  balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 ou quebre no PC.` : `Nada capturado (${d.pacotes ?? 0} pacotes).`,
+    d.capturou ? 'ok' : 'info', 9000);
+});
+
+function avisoTransporteCrack() {
+  if (window.__ESPZ_PC__ === true) {
+    return note('info', 'Conectado ao servidor PC via USB: a sessão permanece ativa durante toda a captura.');
+  }
+  if (NATIVO) {
+    return note('info', 'No Android via Bluetooth, o rádio BLE pausa durante a captura (~60s) e reconecta ao final; via cabo OTG a sessão continua ativa.');
+  }
+  return note('info', 'Aviso: pela rede Wi-Fi do ESP, esta página perderá conexão durante a captura (~60s) e reconectará ao término para mostrar o resultado.');
+}
+
+function drawCrack(panel) {
+  const f = crackState();
+  panel.append(note('info', 'Capture só a SUA rede, para estudar a força da senha. O alvo vem da varredura e nenhum material de captura fica gravado no ESP.'));
+  panel.append(avisoTransporteCrack());
+  if (f.captura) return drawCapturaCrack(panel, f, f.captura);
+
+  const alvo = f.alvo;
+  const alvoConteudo = alvo
+    ? el('div', {}, el('p', {}, el('b', {}, alvo.oculta ? '(oculta)' : alvo.ssid), ` · ${alvo.seguranca} · canal ${alvo.canal}`),
+      el('p', { className: 'muted' }, alvo.bssid),
+      button('Escolher outra', varrerRedesCrack, { ico: 'update', cls: 'small', disabled: f.varrendo }))
+    : el('div', {}, el('p', { className: 'muted' }, 'Nenhuma rede escolhida.'),
+      button(f.varrendo ? 'Varrendo…' : 'Varrer redes', varrerRedesCrack, { ico: 'update', cls: 'primary', disabled: f.varrendo }));
+
+  const corpoAlvo = [alvoConteudo];
+  if (f.varrendo) {
+    corpoAlvo.push(el('div', { className: 'crack-prog' },
+      el('progress'),
+      el('p', { className: 'muted crack-fase' }, 'Fase: Varredura de redes Wi-Fi (2,4 GHz)…')));
+  }
+  panel.append(fieldset('Rede alvo', ...corpoAlvo));
+
+  if (f.redes) drawListaCrack(panel, f);
+
+  const pode = Boolean(alvo);
+  panel.append(el('div', { className: 'buttons' },
+    button('Capturar PMKID / Handshake', () => iniciarCapturaCrack(alvo), { ico: 'play', cls: 'primary', disabled: !pode })),
+  el('p', { className: 'muted' }, 'Depois de iniciar, CONECTE um aparelho à rede alvo (ou reconecte o seu na banda 2,4 GHz): é a conexão que faz o roteador mandar o handshake com o PMKID.'));
+}
+
+function drawListaCrack(panel, f) {
+  if (!f.redes.length) { panel.append(el('p', { className: 'empty' }, 'Nenhuma rede encontrada.')); return; }
+  const linha = (r) => el('tr', {},
+    el('td', { className: 'name' }, r.oculta ? el('i', {}, '(oculta)') : r.ssid, el('br'), el('small', { className: 'muted' }, r.bssid)),
+    el('td', { className: 'fit' }, el('span', { className: 'seg seg-' + (r.seguranca === 'aberta' ? 'aberta' : r.seguranca.startsWith('WEP') ? 'fraca' : 'ok') }, r.seguranca)),
+    el('td', { className: 'fit' }, `ch ${r.canal}`),
+    el('td', { className: 'fit' }, `${r.rssi} dBm`),
+    el('td', { className: 'fit' }, r.seguranca === 'aberta' || r.oculta ? '' :
+      button('Escolher', () => { f.alvo = r; renderCrack(); }, { cls: 'small' })));
+  panel.append(fieldset(`Redes encontradas (${f.redes.length})`,
+    el('table', { className: 'detailed list' }, el('tbody', {}, f.redes.map(linha)))));
+}
+
+function drawCapturaCrack(panel, f, c) {
+  const box = el('div', { id: 'crack-captura' });
+  panel.append(fieldset('Captura', box));
+  panel.append(el('div', { className: 'buttons' },
+    c.rodando
+      ? button('Parar', pararCapturaCrack, { ico: 'stop' })
+      : button('Nova captura', () => {
+        limparTimersCaptura();
+        limparTimerHc();
+        f.hc = null;
+        f.captura = null;
+        renderCrack();
+      }, { ico: 'update', cls: 'primary' })));
+  desenharCaptura(box, c);
+}
+
+function desenharHashcat(c) {
+  const f = crackState();
+  const hc = f.hc;
+  const hcTexto = c.resultado?.hc22000 || '';
+  const filhos = [];
+
+  if (!hc) {
+    filhos.push(el('div', { className: 'buttons' },
+      button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' })));
+  } else if (hc.estado === 'iniciando' || hc.estado === 'rodando') {
+    filhos.push(
+      el('div', { className: 'crack-prog' },
+        el('progress'),
+        el('p', { className: 'muted crack-fase' }, `Fase: Hashcat (rockyou + best64) — ${hc.segundos ?? 0}s (${hc.estado})`)),
+      el('div', { className: 'buttons' },
+        button('Parar hashcat', pararHashcat, { ico: 'stop' })),
+    );
+  } else {
+    if (hc.estado === 'achou') {
+      filhos.push(
+        el('div', { className: 'crack-prog' }, el('progress', { max: 100, value: 100 })),
+        note('ok', 'Senha encontrada pelo hashcat:'),
+        el('pre', { className: 'hc' }, (hc.achou || []).join('\n')),
+      );
+    } else if (hc.estado === 'nao') {
+      filhos.push(note('info', 'Senha não encontrada na rockyou + best64.'));
+    } else if (hc.estado === 'parado') {
+      filhos.push(note('info', 'Hashcat interrompido.'));
+    } else {
+      filhos.push(note('error', hc.erro || 'Erro ao executar o hashcat.'));
+    }
+    filhos.push(el('div', { className: 'buttons' },
+      button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' })));
+  }
+
+  if (hc && hc.saida && hc.saida.length) {
+    filhos.push(el('pre', { className: 'hc-out' }, hc.saida.join('\n')));
+  }
+  return fieldset('Quebra no PC (hashcat)', ...filhos);
+}
+
+function desenharCaptura(box, c) {
+  const alvoNome = c.alvo.oculta ? '(oculta)' : c.alvo.ssid;
+  const filhos = [el('p', {}, 'Rede: ', el('b', {}, alvoNome), ` · canal ${c.alvo.canal}`)];
+  const r = c.resultado;
+  const segMax = c.segMax || 60;
+  const segs = r ? (r.segundos ?? c.segundos ?? 0) : Math.min(c.segundos ?? 0, segMax);
+  const pkts = r ? (r.pacotes ?? c.pacotes ?? 0) : (c.pacotes ?? 0);
+  const alvoPkts = r ? (r.doAlvo ?? c.doAlvo ?? 0) : (c.doAlvo ?? 0);
+  const eapolPkts = r ? (r.eapol ?? c.eapol ?? 0) : (c.eapol ?? 0);
+
+  if (r && r.capturou) {
+    filhos.push(
+      el('div', { className: 'crack-prog' },
+        el('progress', { max: 100, value: 100 }),
+        el('p', { className: 'muted crack-fase' }, `Fase: Captura concluída em ${segs}s · ${pkts} pacotes · ${alvoPkts} do alvo · ${eapolPkts} EAPOL`)),
+      note('ok', [el('b', {}, rotuloCaptura(r.tipo)), ' Linha(s) hc22000 (formato do hashcat):']),
+      el('pre', { id: 'hc', className: 'hc' }, r.hc22000 || ''),
+      el('div', { className: 'buttons' },
+        button('Salvar .hc22000', () => baixarTexto(`${(c.alvo.ssid || 'rede').replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, r.hc22000 || ''), { ico: 'disk' })),
+    );
+    if (window.__ESPZ_PC__ === true) {
+      filhos.push(desenharHashcat(c));
+    } else {
+      filhos.push(note('info', 'No PC, quebre com:  hashcat -m 22000 arquivo.hc22000 rockyou.txt   (RTX 3060: a rockyou inteira em ~30 s). Só na sua rede.'));
+    }
+  } else if (r) {
+    filhos.push(
+      el('div', { className: 'crack-prog' },
+        el('progress', { max: segMax, value: Math.min(segs, segMax) })),
+      note('info', `Nada capturado em ${segs}s (${pkts} pacotes no canal, ${alvoPkts} da sua rede, ${eapolPkts} EAPOL).`),
+      dicaCrack(c, alvoPkts),
+    );
+  } else if (!c.rodando) {
+    filhos.push(note('info', 'Captura interrompida.'));
+  } else if (!c.emMonitor) {
+    filhos.push(
+      el('div', { className: 'crack-prog' },
+        el('progress'),
+        el('p', { className: 'muted crack-fase' }, 'Fase: Preparando modo monitor…')),
+      passosCapturaCrack(segMax),
+    );
+  } else {
+    filhos.push(
+      el('div', { className: 'crack-prog' },
+        el('progress', { max: segMax, value: Math.min(segs, segMax) }),
+        el('p', { className: 'muted crack-fase' }, `Fase: Captura PMKID / Handshake — ${segs}s / ${segMax}s · ${pkts} pacotes · ${alvoPkts} do alvo · ${eapolPkts} EAPOL`)),
+      passosCapturaCrack(segMax),
+    );
+  }
+  box.replaceChildren(...filhos);
+}
+
+function passosCapturaCrack(segMax) {
+  const aviso = window.__ESPZ_PC__ === true
+    ? `Captura em andamento no ESP (até ${segMax}s) pela USB.`
+    : (NATIVO
+      ? `Captura em andamento no ESP (até ${segMax}s). No Bluetooth o rádio é pausado para RX máximo; via OTG a sessão continua ativa.`
+      : `Captura em andamento no ESP (até ${segMax}s). Pela rede Wi-Fi a página desconecta temporariamente e volta ao terminar.`);
+  return el('div', {},
+    note('ok', [el('b', {}, 'Captura ativa.'), ' ', aviso]),
+    el('ol', { className: 'passos' },
+      el('li', {}, 'Agora ', el('b', {}, 'reconecte um aparelho'), ' na sua rede (desligue e ligue o Wi-Fi dele, na banda 2,4 GHz). É a reconexão que gera o handshake.'),
+      el('li', {}, 'Se estiver no Bluetooth ou no Wi-Fi direto do ESP, a desconexão temporária durante a captura é esperada.'),
+      el('li', {}, 'Aguarde o fim do tempo (ou a captura automática) para ver o resultado e o arquivo ', el('code', {}, '.hc22000'), '.')));
+}
+
+function dicaCrack(c, alvoPkts) {
+  if (!alvoPkts) {
+    return note('info', `Nenhum pacote da sua rede chegou no canal ${c.alvo.canal}. O ESPZ só escuta 2,4 GHz: ` +
+      'se a sua rede estiver em 5 GHz (ou noutro canal), ele não vê o handshake. Conecte o aparelho na banda ' +
+      '2,4 GHz da rede e confira se o canal bate com o da varredura.');
+  }
+  return note('info', 'A sua rede aparece, mas ainda sem handshake. Com a captura rodando, ESQUEÇA a rede no ' +
+    'aparelho e conecte de novo (na banda 2,4 GHz): é a reconexão que faz o roteador mandar o handshake. ' +
+    'Repita algumas vezes se precisar.');
+}
+
+function atualizarCapturaCrack() {
+  const box = $('crack-captura');
+  const c = crackState().captura;
+  if (!box || !c) { renderCrack(); return; }
+  desenharCaptura(box, c);
+}
+
 // ---------- Pinos ----------
 function drawPinos(panel) {
   const livres = { saida: [2, 4, 13, 14, 17, 32, 33], entrada: [2, 4, 13, 14, 17, 32, 33, 36, 39], analogico: [32, 33, 36, 39] };
   const led = (v) => chamar('pino', 'escrever', 2, v).then(() => balloon(v ? 'LED ligado.' : 'LED desligado.', 'ok', 2000)).catch(showError);
-  let piscando = null;
   const piscar = button('Piscar', () => {
-    if (piscando) { clearInterval(piscando); piscando = null; piscar.lastChild.textContent = 'Piscar'; return led(0); }
+    if (piscarTimer) { limparPiscar(); piscar.lastChild.textContent = 'Piscar'; return led(0); }
     let v = 0;
-    piscando = setInterval(() => { if (!Ferramentas.ativa('pinos') || !state.entrou) { clearInterval(piscando); piscando = null; return; } v ^= 1; chamar('pino', 'escrever', 2, v).catch(() => {}); }, 500);
+    piscarTimer = setInterval(() => {
+      if (!Ferramentas.ativa('pinos') || !state.entrou) { limparPiscar(); return; }
+      v ^= 1;
+      chamar('pino', 'escrever', 2, v).catch(() => {});
+    }, 500);
     piscar.lastChild.textContent = 'Parar';
   });
-  piscar.replaceChildren(document.createTextNode('Piscar'));
 
   const linhas = livres.entrada.map((n) => {
     const saida = livres.saida.includes(n);
@@ -428,7 +857,7 @@ function drawInfo() {
   if (!e || !$('info')) return;
   $('info').replaceChildren(pairs([
     ['Firmware', `ESPZ ${e.versao}`],
-    ['Conexão', NATIVO ? 'Bluetooth' : 'Rede (WebSocket)'],
+    ['Conexão', window.__ESPZ_PC__ ? 'USB (PC / WebSocket)' : (NATIVO ? 'Bluetooth' : 'Rede (WebSocket)')],
     ['Wi-Fi', e.wifi ? `${e.rede} (${e.rssi} dBm)` : 'Desligado'],
     ['Endereço', e.wifi ? `http://${e.ip}` : '-'],
     ['Memória livre', `${kb(e.memoria)} (mínima ${kb(e.memoriaMin)})`],
@@ -483,10 +912,14 @@ async function trocarPin() {
   const v = await askFields('Trocar PIN', '', [{ label: 'PIN atual:', type: 'password', mode: 'numeric', max: 6 },
     { label: 'PIN novo (6 números):', type: 'password', mode: 'numeric', max: 6 }, { label: 'Repita o PIN novo:', type: 'password', mode: 'numeric', max: 6 }], 'Trocar');
   if (!v) return;
-  if (v[1] !== v[2]) return message('Trocar PIN', 'Os dois PINs novos não são iguais.', 'error');
+  const atual = v[0].trim();
+  const novo = v[1].trim();
+  const rep = v[2].trim();
+  if (!/^\d{6}$/.test(atual) || !/^\d{6}$/.test(novo)) return message('Trocar PIN', 'O PIN tem 6 números.', 'error');
+  if (novo !== rep) return message('Trocar PIN', 'Os dois PINs novos não são iguais.', 'error');
   try {
-    await chamar('sistema', 'trocar_pin', v[0], v[1]);
-    if (localStorage.getItem('espz-pin')) localStorage.setItem('espz-pin', v[1]);
+    await chamar('sistema', 'trocar_pin', atual, novo);
+    if (localStorage.getItem('espz-pin')) localStorage.setItem('espz-pin', novo);
     balloon('PIN trocado.');
   } catch (err) { showError(err); }
 }
@@ -503,18 +936,19 @@ function addLog(linha) {
   const log = $('log');
   if (!log) return;
   const fim = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
-  log.append(linha + '\n');
+  log.append(document.createTextNode(linha + '\n'));
+  while (log.childNodes.length > 300) log.firstChild.remove();
   if (fim) log.scrollTop = log.scrollHeight;
 }
 
 function drawConsole(panel) {
-  const log = el('pre', { id: 'log', tabIndex: 0, 'aria-label': 'Histórico do aparelho' }, state.log.join('\n') + (state.log.length ? '\n' : ''));
+  const log = el('pre', { id: 'log', tabIndex: 0, 'aria-label': 'Histórico do aparelho' },
+    state.log.map((l) => document.createTextNode(l + '\n')));
   panel.append(el('div', { className: 'console' }, log, el('div', { className: 'row' }, button('Limpar', () => { state.log = []; log.textContent = ''; }))));
   log.scrollTop = log.scrollHeight;
 }
 
 // ---------- partida ----------
-Ferramentas.init();
 if (NATIVO) {
   mostrar('conectar');
   NATIVO.conectar();  // tenta logo o último ESPZ; se não achar, o botão procura de novo
