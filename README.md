@@ -15,9 +15,9 @@ Sem display, encoder nem cartão SD: os pinos ficam livres para os módulos. Pin
 
 ## Começar
 
-1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.3.0.bin` da Release e use o comando de
+1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.3.1.bin` da Release e use o comando de
    [Gravar o firmware](#gravar-o-firmware).
-2. **Instalar o app** `espz-0.3.0.apk` no celular (Android 8 ou mais novo).
+2. **Instalar o app** `espz-0.3.1.apk` no celular (Android 8 ou mais novo).
 3. **Primeira conexão:**
    - Abra o app com o ESPZ ligado por perto; ele procura sozinho.
    - O aparelho novo pede para **criar um PIN** de 6 números. Ele é pedido em toda conexão, pelo Bluetooth ou pela rede.
@@ -30,15 +30,17 @@ conectar cria um PIN novo.
 
 ## O que o app faz
 
-| Aba | O que tem |
+São três abas: **Ferramentas**, **Aparelho** e **Console**. As ferramentas ficam todas na primeira, separadas por categoria.
+
+| Aba › categoria | O que tem |
 |---|---|
-| **Ferramentas** | Ferramentas por categoria, carregadas do telefone. Hoje, **Rede Wi-Fi**: varredura e teste de senha (dicionário). Ver detalhes abaixo. |
-| **Infravermelho** | Ver detalhes abaixo. |
-| **Pinos** | Ligar, desligar e piscar o LED da placa. Nos pinos livres: modo (saída, entrada, pull-up/down, PWM), ler o nível e ler a tensão em mV (32, 33, 36 e 39). |
+| **Ferramentas › Rede Wi-Fi** | Varredura de redes e teste de senha (dicionário). Ver detalhes abaixo. |
+| **Ferramentas › Infravermelho** | Aprender e enviar controles remotos; `.ir` do Flipper. Ver detalhes abaixo. |
+| **Ferramentas › Pinos / GPIO** | Ligar, desligar e piscar o LED da placa. Nos pinos livres: modo (saída, entrada, pull-up/down, PWM), ler o nível e ler a tensão em mV (32, 33, 36 e 39). |
 | **Aparelho** | Informações (firmware, Wi-Fi, memória, bateria), Wi-Fi (buscar, conectar, esquecer), trocar PIN, reiniciar e mapa de pinos. |
 | **Console** | O histórico do aparelho, ao vivo. |
 
-Na aba **Infravermelho**:
+Na categoria **Infravermelho**:
 - **Aprender:** aprende botões de controle remoto.
   - Reconhece NEC, NECext, Samsung32, RC5, RC5X e Sony (SIRC de 12, 15 e 20 bits).
   - O que não reconhece fica gravado bruto.
@@ -61,16 +63,16 @@ Na aba **Ferramentas** (categoria **Rede Wi-Fi**):
 Precisa do Python com o `esptool` (`pip install esptool`). Com o ESP32 no USB:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.3.0.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.3.1.bin
 ```
 
-O `espz-firmware-0.3.0.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
+O `espz-firmware-0.3.1.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
 **Ele apaga as configurações guardadas**: Wi-Fi e PIN voltam do zero. Use na primeira gravação.
 
-Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.3.0.bin`, no endereço `0x10000`:
+Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.3.1.bin`, no endereço `0x10000`:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.3.0.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.3.1.bin
 ```
 
 Para compilar a partir do código, veja [Desenvolvimento](#desenvolvimento).

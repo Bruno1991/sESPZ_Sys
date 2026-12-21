@@ -72,9 +72,9 @@ async def main():
         m = await ler(ws, lambda m: m.get("t") == "entrou")
         conf("entra (ou cria o PIN e entra)", m and m["ok"], m)
         m = await ler(ws, lambda m: m.get("t") == "estado")
-        conf("estado depois de entrar", m and m["versao"] == "0.3.0" and "ferramentas" in m.get("modulos", []) and m["wifi"], m)
+        conf("estado depois de entrar", m and m["versao"] == "0.3.1" and "ferramentas" in m.get("modulos", []) and m["wifi"], m)
 
-        r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.3.0", r)
+        r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.3.1", r)
         r = await c.chamar("pino", "livres"); conf("pino.livres", r and r["valor"]["saida"] == [2, 4, 13, 14, 17, 32, 33], r)
         r = await c.chamar("pino", "escrever", 2, 1); conf("pino.escrever 2 1 (LED)", r and r["ok"], r)
         await asyncio.sleep(0.4)

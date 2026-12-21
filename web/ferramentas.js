@@ -11,10 +11,18 @@ const Ferramentas = (() => {
   // ---- catálogo: categorias e ferramentas; cada ferramenta aponta um motor do firmware ----
   const CATEGORIAS = [
     ['Rede Wi-Fi', 'wifi', [
-      ['wifi_scan', 'Varredura de redes', 'wifi_scan',
+      ['wifi_scan', 'Varredura de redes', 'wifi',
         'Lista as redes por perto com nome, canal, sinal, tipo de segurança e BSSID. Não conecta em nada.'],
-      ['wifi_senha', 'Teste de senha (dicionário)', 'wifi_senha',
+      ['wifi_senha', 'Teste de senha (dicionário)', 'wifi',
         'Avalia a força da senha de UMA rede sua, tentando uma lista de senhas uma por uma. Estudo da própria rede.'],
+    ]],
+    ['Infravermelho', 'controle', [
+      ['ir', 'Controle remoto', 'controle',
+        'Aprende e envia botões de controle remoto; monta controles e importa/exporta .ir do Flipper.'],
+    ]],
+    ['Pinos / GPIO', 'chip', [
+      ['pinos', 'Pinos e LED da placa', 'chip',
+        'Liga, desliga e pisca o LED; nos pinos livres: saída, entrada, PWM, leitura de nível e de tensão (mV).'],
     ]],
   ];
 
@@ -122,8 +130,19 @@ const Ferramentas = (() => {
     const f = inicio();
     if (f.tela === 'wifi_scan') return drawScan(panel, f);
     if (f.tela === 'wifi_senha') return drawSenha(panel, f);
+    // Infravermelho e Pinos moram no app.js (drawIr/drawPinos); aqui só emolduramos com o "Voltar".
+    if (f.tela === 'ir') return embutir(panel, drawIr);
+    if (f.tela === 'pinos') return embutir(panel, drawPinos);
     drawMenu(panel, f);
   }
+
+  function embutir(panel, fn) {
+    panel.append(el('div', { className: 'row' }, button('‹ Voltar', voltar, { cls: 'small' })));
+    fn(panel);
+  }
+
+  // true quando a aba Ferramentas está aberta nesta tela (para os ouvintes do app.js saberem se devem redesenhar)
+  const ativa = (tela) => state.tab === 'ferramentas' && state.ferr && state.ferr.tela === tela;
 
   function drawMenu(panel, f) {
     for (const [nome, ico, ferrs] of CATEGORIAS) {
@@ -242,5 +261,5 @@ const Ferramentas = (() => {
     desenharTeste(box, t);
   }
 
-  return { CATEGORIAS, EXEMPLO, lerArquivo, init, draw };
+  return { CATEGORIAS, EXEMPLO, lerArquivo, init, draw, ativa };
 })();

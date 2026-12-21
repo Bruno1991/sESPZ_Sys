@@ -3,8 +3,8 @@
 // (Bluetooth, pela ponte EspzNativo). Moldura e componentes do Craft Panel (tema XP). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['ir', 'Infravermelho', 'controle'], ['pinos', 'Pinos', 'chip'],
-  ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
+// Infravermelho e Pinos são categorias dentro de Ferramentas (ver web/ferramentas.js), não abas próprias.
+const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
 const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, ir: { ouvindo: false, ultimo: null, editar: false } };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
@@ -288,7 +288,7 @@ function drawFrame(force) {
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
-    group('Ferramentas', 'servers', tabLink('ferramentas'), tabLink('ir'), tabLink('pinos')),
+    group('Ferramentas', 'servers', tabLink('ferramentas')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
       el('dt', {}, 'Conexão'), el('dd', {}, NATIVO ? 'Bluetooth' : 'Rede'),
@@ -330,7 +330,7 @@ $('tabs').addEventListener('keydown', (event) => {
 function drawPanel() {
   const panel = $('panel');
   panel.replaceChildren();
-  ({ ferramentas: Ferramentas.draw, ir: drawIr, pinos: drawPinos, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
 // ---------- Infravermelho: controles remotos guardados no app ----------
@@ -366,12 +366,12 @@ async function aprenderIr() {
 conexao.ouvir('ir', 'sinal', ({ tempos }) => {
   state.ir.ouvindo = false;
   state.ir.ultimo = IR.botaoDe('', tempos);
-  if (state.tab === 'ir') drawPanel();
+  if (Ferramentas.ativa('ir')) drawPanel();
 });
 conexao.ouvir('ir', 'fim', () => {
   state.ir.ouvindo = false;
   balloon('Nenhum sinal recebido. Aponte o controle para o receptor e tente de novo.', 'info');
-  if (state.tab === 'ir') drawPanel();
+  if (Ferramentas.ativa('ir')) drawPanel();
 });
 
 function baixarTexto(nome, texto) {
@@ -481,7 +481,7 @@ function drawPinos(panel) {
   const piscar = button('Piscar', () => {
     if (piscando) { clearInterval(piscando); piscando = null; piscar.lastChild.textContent = 'Piscar'; return led(0); }
     let v = 0;
-    piscando = setInterval(() => { if (state.tab !== 'pinos' || !state.entrou) { clearInterval(piscando); piscando = null; return; } v ^= 1; chamar('pino', 'escrever', 2, v).catch(() => {}); }, 500);
+    piscando = setInterval(() => { if (!Ferramentas.ativa('pinos') || !state.entrou) { clearInterval(piscando); piscando = null; return; } v ^= 1; chamar('pino', 'escrever', 2, v).catch(() => {}); }, 500);
     piscar.lastChild.textContent = 'Parar';
   });
   piscar.replaceChildren(document.createTextNode('Piscar'));
