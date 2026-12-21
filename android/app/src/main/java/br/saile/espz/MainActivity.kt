@@ -14,6 +14,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -33,6 +34,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /** Tela única: a página do ESPZ (a mesma da web) numa WebView, com o Bluetooth feito aqui no app. */
 class MainActivity : ComponentActivity(), Ble.Ouvinte {
@@ -52,7 +54,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     private var escolhaArquivo: ValueCallback<Array<Uri>>? = null
 
     private val pedirPermissoes = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        if (r.values.all { it }) conectarComPermissoes()
+        if (r.isNotEmpty() && r.values.all { it }) conectarComPermissoes()
         else status("erro:sem permissão de Bluetooth")
     }
 
@@ -108,9 +110,12 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
                 carregador.shouldInterceptRequest(request.url)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (request.url.host == HOST) return false
-                // links de fora abrem no navegador
-                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: ActivityNotFoundException) {}
+                val url = request.url
+                if (url.scheme == "https" && url.host == HOST) return false
+                // links externos HTTP/HTTPS abrem no navegador
+                if (url.scheme == "http" || url.scheme == "https") {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, url)) } catch (_: ActivityNotFoundException) {}
+                }
                 return true
             }
         }
@@ -119,7 +124,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
                 escolhaArquivo?.onReceiveValue(null)
                 escolhaArquivo = callback
                 return try {
-                    // .ir não tem tipo MIME próprio: aceita qualquer arquivo e a página confere o conteúdo
+                    // arquivos (.hc22000, .json, .txt) não têm tipo MIME único: aceita qualquer arquivo e a página confere o conteúdo
                     escolher.launch("*/*")
                     true
                 } catch (_: ActivityNotFoundException) {
@@ -145,8 +150,17 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     }
 
     override fun onDestroy() {
-        usb.desconectar()
+        main.removeCallbacksAndMessages(null)
+        usb.destruir()
         ble.desconectar()
+        escolhaArquivo?.onReceiveValue(null)
+        escolhaArquivo = null
+        web.stopLoading()
+        web.removeJavascriptInterface("EspzNativo")
+        web.webChromeClient = null
+        web.webViewClient = WebViewClient()
+        (web.parent as? ViewGroup)?.removeView(web)
+        web.removeAllViews()
         web.destroy()
         super.onDestroy()
     }
@@ -164,9 +178,11 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     fun conectarComPermissoes() {
         // Cabo OTG com o ESP espetado: usa a USB (não cai na captura do ESPZcrack). Senão, Bluetooth.
         if (usb.temDispositivo()) {
+            ble.desconectar()
             usarUsb = true
             return usb.conectar()
         }
+        usb.desconectar()
         usarUsb = false
         val faltam = permissoesBle().filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (faltam.isNotEmpty()) return pedirPermissoes.launch(faltam.toTypedArray())
@@ -194,8 +210,11 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     override fun mensagem(texto: String) = chamarPagina("receber", texto)
 
     private fun chamarPagina(funcao: String, texto: String) {
-        // o texto vai como literal de string JS (JSONObject.quote escapa aspas, barras e quebras)
-        val js = "window.espzNativo && window.espzNativo.$funcao(${JSONObject.quote(texto)})"
+        // JSONObject.quote escapa aspas, barras e quebras; \u2028/\u2029 precisam de escape extra em literal JS
+        val literal = JSONObject.quote(texto)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        val js = "window.espzNativo && window.espzNativo.$funcao($literal)"
         naPrincipal { web.evaluateJavascript(js, null) }
     }
 
@@ -221,10 +240,20 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
             put(MediaStore.MediaColumns.DISPLAY_NAME, nome)
             put(MediaStore.MediaColumns.MIME_TYPE, Arquivos.tipo(nome))
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ESPZ")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores) ?: return false
-        contentResolver.openOutputStream(uri)?.use { it.write(texto.toByteArray(Charsets.UTF_8)) } ?: return false
-        return true
+        return try {
+            val saida = contentResolver.openOutputStream(uri)
+                ?: throw IOException("Falha ao abrir fluxo de saída")
+            saida.use { it.write(texto.toByteArray(Charsets.UTF_8)) }
+            val pronto = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            contentResolver.update(uri, pronto, null, null)
+            true
+        } catch (_: Exception) {
+            try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+            false
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -45,6 +45,9 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         private const val MTU_PEDIDO = 247
         private const val PROCURA_MS = 10_000L
         private const val DIRETO_MS = 6_000L
+        private const val HANDSHAKE_MS = 15_000L
+        private const val MAX_TENTATIVAS_ESCRITA = 10
+        private const val MAX_FILA = 256
         private const val PREFS = "ble"
         private const val ULTIMO = "ultimo_endereco"
     }
@@ -64,6 +67,7 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
     private var geracao = 0
     private val fila = ArrayDeque<ByteArray>()
     private var escrevendo = false
+    private var tentativasEscrita = 0
     private val remontador = Pedacos.Remontador()
 
     val bluetoothLigado: Boolean get() = adaptador?.isEnabled == true
@@ -78,8 +82,10 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
             tentativaDireta = true
             abrir(a.getRemoteDevice(endereco))
             val g = geracao
-            // o último aparelho não respondeu a tempo: procura de novo
-            main.postDelayed({ if (g == geracao && tentativaDireta && !conectado) { fecharGatt(); procurar() } }, DIRETO_MS)
+            if (gatt != null) {
+                // o último aparelho não respondeu a tempo: procura de novo
+                main.postDelayed({ if (g == geracao && tentativaDireta && !conectado) { fecharGatt(); procurar() } }, DIRETO_MS)
+            }
         } else {
             procurar()
         }
@@ -90,14 +96,18 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         tentativaDireta = false
         val tinha = gatt != null || conectado
         fecharGatt()
+        main.removeCallbacksAndMessages(null)
         if (tinha) ouvinte.status("desconectado")
     }
 
-    /** Manda uma mensagem inteira; devolve false se não estiver conectado ou passar do limite. */
+    /** Manda uma mensagem inteira; devolve false se não estiver conectado, a fila encher ou passar do limite. */
     fun enviar(texto: String): Boolean {
+        if (!conectado) return false
         val bytes = texto.toByteArray(Charsets.UTF_8)
-        if (!conectado || bytes.size > Pedacos.MAXIMO) return false
-        Pedacos.dividir(bytes, mtu).forEach { fila.addLast(it) }
+        if (bytes.size > Pedacos.MAXIMO) return false
+        val pacotes = Pedacos.dividir(bytes, mtu)
+        if (fila.size + pacotes.size > MAX_FILA) return false
+        pacotes.forEach { fila.addLast(it) }
         escreverProximo()
         return true
     }
@@ -123,6 +133,7 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
 
     private fun procurar() {
         val scanner = adaptador?.bluetoothLeScanner ?: return ouvinte.status("erro:Bluetooth desligado")
+        val g = ++geracao
         tentativaDireta = false
         procurando = true
         ouvinte.status("procurando")
@@ -134,11 +145,10 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         val ajustes = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         try {
             scanner.startScan(filtros, ajustes, retornoProcura)
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             procurando = false
             return ouvinte.status("erro:sem permissão de Bluetooth")
         }
-        val g = geracao
         main.postDelayed({
             if (procurando && g == geracao) {
                 pararProcura()
@@ -159,8 +169,21 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         fecharGatt()
         val g = ++geracao
         ouvinte.status("conectando")
-        gatt = aparelho.connectGatt(app, false, Retorno(g), BluetoothDevice.TRANSPORT_LE)
-        if (gatt == null) ouvinte.status("erro:não deu para conectar")
+        val novoGatt = try {
+            aparelho.connectGatt(app, false, Retorno(g), BluetoothDevice.TRANSPORT_LE)
+        } catch (_: SecurityException) {
+            null
+        }
+        if (novoGatt == null) {
+            tentativaDireta = false
+            geracao++
+            ouvinte.status("erro:não deu para conectar")
+            return
+        }
+        gatt = novoGatt
+        main.postDelayed({
+            if (g == geracao && !conectado) caiu(g)
+        }, HANDSHAKE_MS)
     }
 
     private fun fecharGatt() {
@@ -169,6 +192,7 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         rx = null
         fila.clear()
         escrevendo = false
+        tentativasEscrita = 0
         remontador.limpar()
         mtu = 23
         gatt?.let {
@@ -195,23 +219,35 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
         val c = rx ?: return
         if (escrevendo) return
         val pacote = fila.pollFirst() ?: return
+        val ger = geracao
         escrevendo = true
-        val ok = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(c, pacote, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            run {
-                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                c.value = pacote
-                g.writeCharacteristic(c)
+        val ok = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(c, pacote, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    c.value = pacote
+                    g.writeCharacteristic(c)
+                }
             }
+        } catch (_: SecurityException) {
+            escrevendo = false
+            caiu(ger)
+            return
         }
         if (!ok) {
-            // pilha ocupada: tenta o mesmo pacote de novo daqui a pouco
+            // pilha ocupada: tenta o mesmo pacote de novo com backoff até o limite
             escrevendo = false
+            tentativasEscrita++
+            if (tentativasEscrita > MAX_TENTATIVAS_ESCRITA) {
+                caiu(ger)
+                return
+            }
             fila.addFirst(pacote)
-            val ger = geracao
-            main.postDelayed({ if (ger == geracao) escreverProximo() }, 15)
+            val atrasoMs = (15L * (1 shl (tentativasEscrita - 1).coerceAtMost(4))).coerceAtMost(240L)
+            main.postDelayed({ if (ger == geracao) escreverProximo() }, atrasoMs)
         }
     }
 
@@ -225,12 +261,24 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
             main.post { if (g == geracao) bloco() }
         }
 
+        private fun falharHandshake(mensagem: String) {
+            tentativaDireta = false
+            fecharGatt()
+            ouvinte.status(mensagem)
+        }
+
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             main.post {
                 if (g != geracao) return@post
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                    gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-                    if (!gatt.requestMtu(MTU_PEDIDO)) gatt.discoverServices()
+                    try {
+                        gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                        if (!gatt.requestMtu(MTU_PEDIDO) && !gatt.discoverServices()) {
+                            caiu(g)
+                        }
+                    } catch (_: SecurityException) {
+                        caiu(g)
+                    }
                 } else {
                     caiu(g)
                 }
@@ -239,7 +287,11 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
 
         override fun onMtuChanged(gatt: BluetoothGatt, novo: Int, status: Int) = naPrincipal {
             if (status == BluetoothGatt.GATT_SUCCESS) mtu = novo
-            gatt.discoverServices()
+            try {
+                if (!gatt.discoverServices()) caiu(g)
+            } catch (_: SecurityException) {
+                caiu(g)
+            }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = naPrincipal {
@@ -248,30 +300,38 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
             val cccd = tx?.getDescriptor(CCCD)
             rx = servico?.getCharacteristic(RX)
             if (status != BluetoothGatt.GATT_SUCCESS || tx == null || cccd == null || rx == null) {
-                tentativaDireta = false
-                fecharGatt()
-                ouvinte.status("erro:o aparelho não é um ESPZ")
-                return@naPrincipal
+                return@naPrincipal falharHandshake("erro:o aparelho não é um ESPZ")
             }
-            gatt.setCharacteristicNotification(tx, true)
+            val notifOk = try {
+                gatt.setCharacteristicNotification(tx, true)
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!notifOk) {
+                return@naPrincipal falharHandshake("erro:não deu para ativar notificações")
+            }
             val valor = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            if (Build.VERSION.SDK_INT >= 33) {
-                gatt.writeDescriptor(cccd, valor)
-            } else {
-                @Suppress("DEPRECATION")
-                run {
-                    cccd.value = valor
-                    gatt.writeDescriptor(cccd)
+            val descOk = try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    gatt.writeDescriptor(cccd, valor) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    run {
+                        cccd.value = valor
+                        gatt.writeDescriptor(cccd)
+                    }
                 }
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!descOk) {
+                falharHandshake("erro:o aparelho recusou as notificações")
             }
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = naPrincipal {
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                tentativaDireta = false
-                fecharGatt()
-                ouvinte.status("erro:o aparelho recusou as notificações")
-                return@naPrincipal
+                return@naPrincipal falharHandshake("erro:o aparelho recusou as notificações")
             }
             conectado = true
             tentativaDireta = false
@@ -282,6 +342,11 @@ class Ble(context: Context, private val ouvinte: Ouvinte) {
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) = naPrincipal {
             escrevendo = false
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                caiu(g)
+                return@naPrincipal
+            }
+            tentativasEscrita = 0
             escreverProximo()
         }
 

@@ -15,7 +15,10 @@ import com.hoho.android.usbserial.driver.UsbSerialDriver
 import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import com.hoho.android.usbserial.util.SerialInputOutputManager
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /**
  * Conexão com o ESPZ pela USB (cabo OTG): transporte serial do firmware (CANAL_SERIAL), uma mensagem JSON por linha.
@@ -23,14 +26,17 @@ import java.util.concurrent.Executors
  * ([Ble.Ouvinte]): o resto do app não precisa saber qual transporte está ativo.
  *
  * Como a USB não avisa quando o cabo sai, o app manda `{"t":"sair"}` ao desconectar para o ESP liberar a sessão;
- * e manda um `{"t":"sair"}` ao abrir, para limpar uma sessão pendurada de uma conexão anterior.
+ * manda um `{"t":"sair"}` ao abrir para limpar sessão pendurada, e envia `{"t":"ping"}` a cada 5 s como keepalive.
  */
 class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
 
     companion object {
         private const val BAUD = 115200
         private const val ESCRITA_MS = 2000
+        private const val PING_INTERVALO_MS = 5_000L
         private const val ACAO_PERMISSAO = "br.saile.espz.USB_PERMISSAO"
+        private val SAIR_BYTES = "{\"t\":\"sair\"}\n".toByteArray(Charsets.UTF_8)
+        private const val PING_MSG = "{\"t\":\"ping\"}"
     }
 
     private val app = context.applicationContext
@@ -40,9 +46,19 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
 
     private var porta: UsbSerialPort? = null
     private var io: SerialInputOutputManager? = null
+    @Volatile
     private var conectado = false
-    private val buf = StringBuilder()
+    private val buf = ByteArrayOutputStream()
+    private var descartando = false
     private var receptorRegistrado = false
+
+    private val pingRunnable = object : Runnable {
+        override fun run() {
+            if (!conectado) return
+            enviar(PING_MSG)
+            main.postDelayed(this, PING_INTERVALO_MS)
+        }
+    }
 
     val estaConectado: Boolean get() = conectado
 
@@ -65,19 +81,43 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
         if (tinha) ouvinte.status("desconectado")
     }
 
-    /** Manda uma mensagem inteira; devolve false se não estiver conectado ou passar do limite. */
-    fun enviar(texto: String): Boolean {
-        val bytes = (texto + "\n").toByteArray(Charsets.UTF_8)
-        if (!conectado || texto.toByteArray(Charsets.UTF_8).size > Pedacos.MAXIMO) return false
-        val p = porta ?: return false
-        escritor.execute {
-            try {
-                p.write(bytes, ESCRITA_MS)
-            } catch (e: Exception) {
-                main.post { if (conectado) caiu() }
+    /** Encerra recursos e threads da USB ao destruir a tela. */
+    fun destruir() {
+        fechar(avisarEsp = true)
+        main.removeCallbacksAndMessages(null)
+        escritor.shutdown()
+        try {
+            if (!escritor.awaitTermination(300, TimeUnit.MILLISECONDS)) {
+                escritor.shutdownNow()
             }
+        } catch (_: InterruptedException) {
+            escritor.shutdownNow()
+            Thread.currentThread().interrupt()
         }
-        return true
+    }
+
+    /** Manda uma mensagem inteira; devolve false se não estiver conectado, contiver quebras de linha ou passar do limite. */
+    fun enviar(texto: String): Boolean {
+        if (!conectado || texto.contains('\r') || texto.contains('\n')) return false
+        val payload = texto.toByteArray(Charsets.UTF_8)
+        if (payload.size > Pedacos.MAXIMO) return false
+        val p = porta ?: return false
+        val bytes = ByteArray(payload.size + 1).apply {
+            System.arraycopy(payload, 0, this, 0, payload.size)
+            this[payload.size] = '\n'.code.toByte()
+        }
+        return try {
+            escritor.execute {
+                try {
+                    p.write(bytes, ESCRITA_MS)
+                } catch (_: Exception) {
+                    main.post { if (conectado) caiu() }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
     }
 
     // ---- permissão ----
@@ -97,14 +137,14 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
 
     private fun pedirPermissao(device: UsbDevice) {
         if (!receptorRegistrado) {
-            val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_IMMUTABLE else 0
-            val pi = PendingIntent.getBroadcast(
-                app, 0, Intent(ACAO_PERMISSAO).setPackage(app.packageName), flags)
             ContextCompat.registerReceiver(
                 app, receptor, IntentFilter(ACAO_PERMISSAO), ContextCompat.RECEIVER_NOT_EXPORTED)
             receptorRegistrado = true
-            usb.requestPermission(device, pi)
         }
+        val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val pi = PendingIntent.getBroadcast(
+            app, 0, Intent(ACAO_PERMISSAO).setPackage(app.packageName), flags)
+        usb.requestPermission(device, pi)
     }
 
     private fun desregistrar() {
@@ -116,6 +156,7 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
     // ---- conexão ----
 
     private fun abrir(driver: UsbSerialDriver) {
+        if (porta != null) fechar(avisarEsp = false)
         ouvinte.status("conectando")
         val conn = usb.openDevice(driver.device)
             ?: return ouvinte.status("erro:não deu para abrir a USB")
@@ -129,30 +170,46 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
             return ouvinte.status("erro:a USB não abriu (${e.message})")
         }
         porta = p
-        buf.setLength(0)
+        synchronized(buf) {
+            buf.reset()
+            descartando = false
+        }
         io = SerialInputOutputManager(p, ouvinteIo).apply { start() }
         conectado = true
-        escritor.execute {  // limpa uma sessão serial pendurada antes de o app mandar "entrar"
-            try { p.write("{\"t\":\"sair\"}\n".toByteArray(Charsets.UTF_8), ESCRITA_MS) } catch (_: Exception) {}
-        }
+        try {
+            escritor.execute {  // limpa uma sessão serial pendurada antes de o app mandar "entrar"
+                try { p.write(SAIR_BYTES, ESCRITA_MS) } catch (_: Exception) {}
+            }
+        } catch (_: RejectedExecutionException) {}
+        main.removeCallbacks(pingRunnable)
+        main.postDelayed(pingRunnable, PING_INTERVALO_MS)
         ouvinte.status("conectado")
     }
 
     private val ouvinteIo = object : SerialInputOutputManager.Listener {
         override fun onNewData(data: ByteArray) {
-            val pedaco = String(data, Charsets.UTF_8)
             synchronized(buf) {
-                buf.append(pedaco)
-                var corte = buf.indexOf("\n")
-                while (corte >= 0) {
-                    val linha = buf.substring(0, corte).trim()
-                    buf.delete(0, corte + 1)
-                    if (linha.startsWith("{")) {  // só mensagens do protocolo; logs humanos do ESP são ignorados
-                        main.post { if (conectado) ouvinte.mensagem(linha) }
+                for (b in data) {
+                    if (b == '\n'.code.toByte()) {
+                        if (descartando) {
+                            descartando = false
+                            buf.reset()
+                            continue
+                        }
+                        val linha = String(buf.toByteArray(), Charsets.UTF_8).trim()
+                        buf.reset()
+                        if (linha.startsWith("{")) {  // só mensagens do protocolo; logs humanos do ESP são ignorados
+                            main.post { if (conectado) ouvinte.mensagem(linha) }
+                        }
+                    } else if (!descartando) {
+                        if (buf.size() >= Pedacos.MAXIMO * 2) {  // lixo sem fim de linha: descarta até o próximo '\n'
+                            descartando = true
+                            buf.reset()
+                        } else {
+                            buf.write(b.toInt() and 0xFF)
+                        }
                     }
-                    corte = buf.indexOf("\n")
                 }
-                if (buf.length > Pedacos.MAXIMO * 2) buf.setLength(0)  // lixo sem fim de linha: não cresce sem limite
             }
         }
 
@@ -168,16 +225,37 @@ class Usb(context: Context, private val ouvinte: Ble.Ouvinte) {
     }
 
     private fun fechar(avisarEsp: Boolean) {
+        main.removeCallbacks(pingRunnable)
         val p = porta
-        if (avisarEsp && p != null && conectado) {
-            try { p.write("{\"t\":\"sair\"}\n".toByteArray(Charsets.UTF_8), 500) } catch (_: Exception) {}
-        }
+        val enviarSair = avisarEsp && p != null && conectado
         conectado = false
+        porta = null
         io?.let { it.listener = null; it.stop() }
         io = null
-        try { p?.close() } catch (_: Exception) {}
-        porta = null
-        synchronized(buf) { buf.setLength(0) }
+        synchronized(buf) {
+            buf.reset()
+            descartando = false
+        }
         desregistrar()
+        if (p != null) {
+            val fecharPorta = Runnable {
+                try {
+                    if (enviarSair) {
+                        try { p.write(SAIR_BYTES, 200) } catch (_: Exception) {}
+                    }
+                } finally {
+                    try { p.close() } catch (_: Exception) {}
+                }
+            }
+            if (!escritor.isShutdown) {
+                try {
+                    escritor.execute(fecharPorta)
+                } catch (_: RejectedExecutionException) {
+                    try { p.close() } catch (_: Exception) {}
+                }
+            } else {
+                try { p.close() } catch (_: Exception) {}
+            }
+        }
     }
 }

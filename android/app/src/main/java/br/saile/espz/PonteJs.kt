@@ -8,6 +8,10 @@ import android.webkit.JavascriptInterface
  */
 class PonteJs(private val activity: MainActivity) {
 
+    companion object {
+        private const val MAXIMO_ARQUIVO_BYTES = 1_048_576 // 1 MB
+    }
+
     @JavascriptInterface
     fun conectar() = activity.naPrincipal { activity.conectarComPermissoes() }
 
@@ -15,8 +19,9 @@ class PonteJs(private val activity: MainActivity) {
     fun desconectar() = activity.naPrincipal { activity.desconectarAtivo() }
 
     @JavascriptInterface
-    fun enviar(json: String) {
-        if (json.length > Pedacos.MAXIMO) return
+    fun enviar(json: String?) {
+        if (json.isNullOrEmpty() || json.length > Pedacos.MAXIMO) return
+        if (json.toByteArray(Charsets.UTF_8).size > Pedacos.MAXIMO) return
         activity.naPrincipal { activity.enviarAtivo(json) }
     }
 
@@ -25,5 +30,11 @@ class PonteJs(private val activity: MainActivity) {
 
     /** Grava um arquivo de texto em Downloads/ESPZ; devolve true se gravou. */
     @JavascriptInterface
-    fun salvar(nome: String, texto: String): Boolean = activity.salvarArquivo(nome, texto)
+    fun salvar(nome: String?, texto: String?): Boolean {
+        if (nome.isNullOrBlank() || texto == null) return false
+        if (texto.length > MAXIMO_ARQUIVO_BYTES || texto.toByteArray(Charsets.UTF_8).size > MAXIMO_ARQUIVO_BYTES) {
+            return false
+        }
+        return activity.salvarArquivo(nome, texto)
+    }
 }

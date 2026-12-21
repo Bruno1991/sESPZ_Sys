@@ -12,7 +12,7 @@
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- salvar .ir em Downloads/ESPZ no Android 8 e 9 (do 10 em diante é pelo MediaStore, sem permissão) -->
+    <!-- salvar arquivos (.hc22000, .json, .txt) em Downloads/ESPZ no Android 8 e 9 (do 10 em diante é pelo MediaStore, sem permissão) -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -35,6 +35,7 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
