@@ -56,8 +56,8 @@ static uint32_t bloqueadoDesde = 0;
 bool temPin() { return pin[0]; }
 
 static bool pinBloqueado() {
-  if (errosPin < 5) return false;
-  if (millis() - bloqueadoDesde < 60000) return true;
+  if (errosPin < PIN_ERROS_MAX) return false;
+  if (millis() - bloqueadoDesde < PIN_BLOQUEIO_MS) return true;
   errosPin = 0;
   return false;
 }
@@ -78,7 +78,7 @@ static bool pinCerto(const char *p) {
     errosPin = 0;
     return true;
   }
-  if (++errosPin >= 5) bloqueadoDesde = millis();
+  if (++errosPin >= PIN_ERROS_MAX) bloqueadoDesde = millis();
   return false;
 }
 

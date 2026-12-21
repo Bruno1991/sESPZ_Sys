@@ -25,6 +25,12 @@
 #define PINOS_SAIDA {2, 4, 13, 14, 17, 32, 33}
 #define PINOS_ENTRADA {2, 4, 13, 14, 17, 32, 33, 36, 39}
 
+// PIN e Wi-Fi
+#define PIN_ERROS_MAX 5          // erros seguidos que bloqueiam a entrada
+#define PIN_BLOQUEIO_MS 60000    // quanto tempo fica bloqueada
+#define WIFI_TESTE_MS 25000      // desiste de uma rede nova que não conectou
+#define WIFI_RECONECTAR_MS 30000 // intervalo entre tentativas na rede salva
+
 // Conexões e mensagens
 #define MAX_CONEXOES 4     // WebSocket + Bluetooth, já com PIN
 #define MAX_MENSAGEM 8192  // bytes de uma mensagem JSON, nos dois sentidos

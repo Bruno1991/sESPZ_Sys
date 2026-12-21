@@ -122,7 +122,7 @@ void cuidarRede() {
   }
   conectado = on;
   if (on || buscando) return;
-  if (tentando && millis() - tentativaDesde > 25000) {
+  if (tentando && millis() - tentativaDesde > WIFI_TESTE_MS) {
     tentando = false;
     if (testandoNova) {
       testandoNova = false;
@@ -133,8 +133,8 @@ void cuidarRede() {
       evento("sistema", "wifi", j);
     }
   }
-  static uint32_t ultima = 0;  // sem rede salva por perto, tenta de novo a cada 30 s
-  if (!tentando && ssidSalvo.length() && millis() - ultima > 30000) {
+  static uint32_t ultima = 0;  // sem rede salva por perto, tenta de novo de tempos em tempos
+  if (!tentando && ssidSalvo.length() && millis() - ultima > WIFI_RECONECTAR_MS) {
     ultima = millis();
     tentar(ssidSalvo, senhaSalva);
   }
