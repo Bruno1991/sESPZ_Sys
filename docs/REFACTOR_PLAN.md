@@ -1,6 +1,18 @@
 # Plano de Refatoração — Suíte de Ferramentas Nativas
 Data: 2026-12-21 | Padrão: [STANDARDS.md](STANDARDS.md)
 
+## Status (21/12/2026)
+- **Lotes 1, 2 e 3: FEITOS e validados no A23** (versão 0.4.0). Base, reorg do firmware em `src/ferramentas/`, e
+  catálogo vindo do firmware (`sistema.catalogo`). O menu do app monta a partir do catálogo do ESP.
+- **Lote 4 (decode de IR → firmware): NÃO FAZER.** Mataria os 9 testes de `testes/ir.test.js` sem ganho funcional.
+  O decode fica em `web/ir.js` (decisão registrada no CLAUDE.md).
+- **Lote 5 (renderizador genérico): adiado/reduzido.** IR e Pinos ficam como estão (já não têm lógica de hardware no
+  telefone, só desenham e chamam). O renderizador genérico vale a pena para a família Wi-Fi/ESPZcrack, quando ela
+  crescer — não para reescrever UIs que já funcionam.
+- **Lote 6 (ESPZcrack): próximo, é feature de bancada.** Firmware novo (modo monitor + captura de PMKID) que só fica
+  "pronto" testado no aparelho com rede alvo. Fazer com o Bruno na bancada.
+
+
 Linha de base (21/12/2026, tudo verde):
 - `node --test testes/ir.test.js`: 9/9
 - `pio run -d firmware`: SUCCESS — Flash 37,9% (1,19/3,14 MB), RAM 19,9%
