@@ -153,10 +153,7 @@ progress { width: 100%; }
 .seg-ok { background: #e3f3e0; border-color: #6aa84f; }
 .seg-fraca { background: #fdf0d6; border-color: #d4a017; }
 .seg-aberta { background: #fde0dc; border-color: #d9502e; }
-#ferr-teste code, .note code { background: #fff; border: 1px solid #c9c9b6; padding: 0 4px; font-weight: bold; overflow-wrap: anywhere; }
+.note code { background: #fff; border: 1px solid #c9c9b6; padding: 0 4px; font-weight: bold; overflow-wrap: anywhere; }
 
-/* controle remoto */
-.controle { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 10px 0; }
-.controle button.tecla { min-height: 46px; font-weight: bold; overflow-wrap: anywhere; white-space: normal; }
-.controle-editar { display: grid; gap: 4px; padding: 6px; background: #fff; border: 1px solid #d0d0bf; overflow-wrap: anywhere; }
-.controle-editar small { font-size: 11px; }
+/* ESPZcrack: linha hc22000 capturada */
+.hc { background: #fff; border: 1px solid #c9c9b6; padding: 6px; margin: 8px 0; font-family: monospace; font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -2,7 +2,7 @@
 
   ESPZ_PIN=<pin> .venv/Scripts/python testes/protocolo.py 10.9.21.14
 
-Num aparelho sem dono, cria o PIN com ESPZ_PIN. Mexe no LED (GPIO2), envia infravermelho e varre redes Wi-Fi.
+Num aparelho sem dono, cria o PIN com ESPZ_PIN. Mexe no LED (GPIO2) e varre redes Wi-Fi (ESPZcrack).
 Precisa do pacote websockets (pip install websockets).
 """
 import asyncio, json, os, sys, time, urllib.error, urllib.request
@@ -35,7 +35,7 @@ class Cli:
 
 async def main():
     # página embutida
-    for c, tipo in [("/", "text/html"), ("/app.js", "javascript"), ("/ir.js", "javascript"), ("/icons.svg", "svg")]:
+    for c, tipo in [("/", "text/html"), ("/app.js", "javascript"), ("/ferramentas.js", "javascript"), ("/icons.svg", "svg")]:
         r = urllib.request.urlopen(urllib.request.Request(f"http://{IP}{c}", headers={"Accept-Encoding": "gzip"}), timeout=5)
         conf(f"GET {c}", r.status == 200 and tipo in r.headers["Content-Type"] and r.headers.get("Content-Encoding") == "gzip")
     try: urllib.request.urlopen(f"http://{IP}/api/estado", timeout=5); conf("API antiga removida", False)
@@ -72,11 +72,11 @@ async def main():
         m = await ler(ws, lambda m: m.get("t") == "entrou")
         conf("entra (ou cria o PIN e entra)", m and m["ok"], m)
         m = await ler(ws, lambda m: m.get("t") == "estado")
-        conf("estado depois de entrar", m and m["versao"] == "0.4.0" and "ferramentas" in m.get("modulos", []) and m["wifi"], m)
+        conf("estado depois de entrar", m and m["versao"] == "0.4.0" and "crack" in m.get("modulos", []) and m["wifi"], m)
 
         r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.4.0", r)
         r = await c.chamar("sistema", "catalogo"); cats = (r or {}).get("valor", {}).get("categorias", [])
-        conf("sistema.catalogo (categorias e ferramentas)", r and r["ok"] and len(cats) >= 3 and cats[0]["ferramentas"][0]["id"] == "wifi_scan", r)
+        conf("sistema.catalogo (categorias e ferramentas)", r and r["ok"] and len(cats) >= 2 and cats[0]["ferramentas"][0]["id"] == "espzcrack", r)
         r = await c.chamar("pino", "livres"); conf("pino.livres", r and r["valor"]["saida"] == [2, 4, 13, 14, 17, 32, 33], r)
         r = await c.chamar("pino", "escrever", 2, 1); conf("pino.escrever 2 1 (LED)", r and r["ok"], r)
         await asyncio.sleep(0.4)
@@ -100,28 +100,12 @@ async def main():
         r = await c.chamar("xyz", "a"); conf("módulo inexistente", r and not r["ok"] and "xyz" in r["erro"], r)
         r = await c.chamar("pino", "voar", 2); conf("função inexistente", r and not r["ok"], r)
 
-        r = await c.chamar("ir", "aprender", 2); conf("ir.aprender", r and r["ok"], r)
-        m = await ler(ws, lambda m: m.get("t") == "evento" and m["mod"] == "ir", 5)
-        conf("ir/fim sem sinal em 2 s", m and m["nome"] == "fim", m)
-        nec = [9000, 4500] + sum([[560, 1690 if (b >> i) & 1 else 560] for b in (4, 0xfb, 8, 0xf7) for i in range(8)], []) + [560]
-        t0 = time.time(); r = await c.chamar("ir", "enviar", 38000, 33, nec); conf(f"ir.enviar NEC ({(time.time()-t0)*1000:.0f} ms)", r and r["ok"], r)
-        grande = [500 + (i % 7) * 100 for i in range(1024)]
-        msg = json.dumps({"t": "chamar", "id": 999, "mod": "ir", "fn": "enviar", "args": [38000, 33, grande]})
-        conf(f"mensagem grande tem {len(msg)} bytes", 5000 < len(msg) <= 8192)
-        await ws.send(msg)
-        m = await ler(ws, lambda m: m.get("id") == 999, 8); conf("ir.enviar com 1024 tempos", m and m["ok"], m)
-        r = await c.chamar("ir", "enviar", 38000, 33, [500] * 1025); conf("1025 tempos recusado", r and not r["ok"], r)
-        r = await c.chamar("ir", "enviar", 5, 33, [500]); conf("portadora 5 Hz recusada", r and not r["ok"], r)
-        r = await c.chamar("ir", "enviar", 0, 33, [100000, 100]); conf("sem portadora aceito", r and r["ok"], r)
-        r = await c.chamar("ir", "enviar", 38000, 33, [1000000] * 1000); conf("sinal de 1000 s recusado antes de alocar", r and not r["ok"] and "3 s" in r["erro"], r)
-        r = await c.chamar("sistema", "info"); conf("memória intacta depois do sinal longo", r and r["valor"]["memoria"] > 50000, r)
-
-        # Ferramentas (só a varredura: o teste de senha sai do Wi-Fi e derrubaria esta conexão de rede)
-        r = await c.chamar("ferramentas", "motores"); conf("ferramentas.motores", r and r["ok"] and "wifi_senha" in r["valor"], r)
-        r = await c.chamar("ferramentas", "wifi_scan"); conf("ferramentas.wifi_scan", r and r["ok"], r)
-        m = await ler(ws, lambda m: m.get("t") == "evento" and m.get("mod") == "ferramentas" and m["nome"] == "wifi_redes", 15)
-        conf(f"evento wifi_redes ({len(m['dados']['redes']) if m else 0} redes)", m and len(m["dados"]["redes"]) > 0 and "bssid" in m["dados"]["redes"][0])
-        r = await c.chamar("ferramentas", "wifi_lote", ["x"]); conf("wifi_lote sem teste recusado", r and not r["ok"], r)
+        # ESPZcrack: varredura (a captura sai do Wi-Fi e derrubaria esta conexão de rede, por isso não testamos aqui)
+        r = await c.chamar("crack", "parar"); conf("crack.parar sem captura recusado", r and not r["ok"], r)
+        r = await c.chamar("crack", "capturar", "", "", 0); conf("crack.capturar rede inválida recusado", r and not r["ok"], r)
+        r = await c.chamar("crack", "scan"); conf("crack.scan", r and r["ok"], r)
+        m = await ler(ws, lambda m: m.get("t") == "evento" and m.get("mod") == "crack" and m["nome"] == "redes", 15)
+        conf(f"evento crack/redes ({len(m['dados']['redes']) if m else 0} redes)", m and len(m["dados"]["redes"]) > 0 and "bssid" in m["dados"]["redes"][0])
 
         r = await c.chamar("sistema", "trocar_pin", "000000" if PIN != "000000" else "111111", "123456"); conf("trocar_pin com PIN errado", r and not r["ok"], r)
         r = await c.chamar("sistema", "redes"); conf("sistema.redes", r and r["ok"], r)

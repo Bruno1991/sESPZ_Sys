@@ -168,8 +168,7 @@ static void infoSistema(JsonVariant v) {
   JsonArray m = v["modulos"].to<JsonArray>();
   m.add("sistema");
   m.add("pino");
-  m.add("ir");
-  m.add("ferramentas");
+  m.add("crack");
 }
 
 static void enviarEstado(uint32_t canal) {
@@ -185,8 +184,7 @@ static void enviarEstado(uint32_t canal) {
 // Todo mundo saiu: nada fica ligado sem alguém olhando.
 static void ninguemMais() {
   soltarPinos();
-  pararIr();
-  pararFerramentas();
+  pararCrack();
 }
 
 static void entrou(Sessao &s) {
@@ -299,8 +297,7 @@ static void chamar(uint32_t canal, JsonDocument &j) {
   canalAtual = canal;
   if (!strcmp(mod, "sistema")) ok = chamarSistema(fn, a, valor, erro);
   else if (!strcmp(mod, "pino")) ok = chamarPino(fn, a, valor, erro);
-  else if (!strcmp(mod, "ir")) ok = chamarIr(fn, a, valor, erro);
-  else if (!strcmp(mod, "ferramentas")) ok = chamarFerramentas(fn, a, valor, erro);
+  else if (!strcmp(mod, "crack")) ok = chamarCrack(fn, a, valor, erro);
   else ok = false, erro = String("módulo ") + mod + " não existe";
   if (erro.isEmpty() && !ok) erro = "falhou";
   r["ok"] = ok;

@@ -1,5 +1,5 @@
-// ESPZ: o ESP32 guarda só o sistema (rede, Bluetooth, pinos, infravermelho, ferramentas). As ferramentas moram no
-// app Android e na página que o próprio aparelho serve; o firmware traz só os motores. Contrato: docs/protocolo.md.
+// ESPZ: suíte de ferramentas nativas no ESP32 (sistema: rede, Bluetooth, pinos; ferramentas: ESPZcrack). O app é só
+// display + armazenamento; o catálogo e a lógica ficam no firmware. Contrato: docs/protocolo.md.
 #include "sistema.h"
 
 // ---------------------------------------------------------------- histórico
@@ -74,12 +74,10 @@ static void executar(const String &linha) {
     apagarPin();
   } else if (linha == "resetar") {
     resetar();
-  } else if (linha == "autoteste ir") {
-    autotesteIr();
   } else if (linha == "reiniciar") {
     ESP.restart();
   } else {
-    Serial.println("Comandos: estado, log, wifi {json}, esquecer wifi, apagar pin, resetar (apaga PIN e Wi-Fi), autoteste ir, reiniciar");
+    Serial.println("Comandos: estado, log, wifi {json}, esquecer wifi, apagar pin, resetar (apaga PIN e Wi-Fi), reiniciar");
   }
 }
 
@@ -104,8 +102,7 @@ void setup() {
   pinMode(PINO_BOOT, INPUT_PULLUP);
   analogSetPinAttenuation(PINO_BATERIA, ADC_11db);
   iniciarSessoes();
-  iniciarFerramentas();
-  iniciarIr();
+  iniciarCrack();
   iniciarRede();
   iniciarBle();
   registrar("ESPZ %s pronto%s", VERSAO, temPin() ? "" : " (sem PIN: o primeiro app a conectar cria)");
@@ -114,8 +111,7 @@ void setup() {
 void loop() {
   cuidarSessoes();
   cuidarRede();
-  cuidarIr();
-  cuidarFerramentas();
+  cuidarCrack();
   cuidarBoot();
   cuidarSerial();
   delay(2);

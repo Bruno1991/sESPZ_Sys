@@ -62,7 +62,7 @@ descoberto no telefone — o catálogo vem do `chamar ferramentas.catalogo`.
   - Funções que o `loop()` chama a cada volta: `cuidar<Parte>()`. Na partida: `iniciar<Parte>()`.
   - Cada ferramenta responde por `bool chamar(fn, args, valor, erro)` dentro do seu módulo.
 - **JavaScript:** funções e variáveis em `camelCase`; constantes de tabela em `MAIUSCULAS`. Módulos de navegador são
-  IIFE que publicam um objeto (`window.IR`); `ir.js` também exporta para o node quando ainda houver lógica a testar.
+  IIFE que publicam um objeto (`window.Ferramentas`).
 - **Kotlin:** convenção do Kotlin, com nomes em português.
 - **Testes:** `testes/<assunto>.test.js` (node) e `testes/<assunto>.py` (aparelho). Casos descrevem o comportamento
   em português.
@@ -93,7 +93,6 @@ descoberto no telefone — o catálogo vem do `chamar ferramentas.catalogo`.
 ## Verificação antes de comitar
 
 ```bash
-node --test testes/ir.test.js
 .venv/Scripts/pio run -d firmware
 cd android && JAVA_HOME=/c/dev/jdk-17.0.2 ./gradlew testDebugUnitTest lintRelease
 ESPZ_PIN=… .venv/Scripts/python testes/protocolo.py <ip>   # quando mexer no firmware e o aparelho estiver à mão

@@ -1,14 +1,14 @@
 # ESPZ
 
-O ESPZ transforma um **ESP32 DevKit V1** num aparelho de bolso estilo Flipper Zero, comandado pelo celular. O ESP32
-guarda só o sistema: rede, Bluetooth, pinos, infravermelho e os motores das ferramentas. As ferramentas ficam no app.
+O ESPZ transforma um **ESP32 DevKit V1** num aparelho de bolso estilo Flipper Zero, comandado pelo celular. Uma
+**suíte de ferramentas que rodam nativas no ESP32**: a lógica fica no aparelho; o app é só o display e o armazenamento.
 
 - **App Android** (`ESPZ`): conecta por **Bluetooth**, não precisa de Wi-Fi.
 - **Navegador**: na rede de casa, `http://espz.local` abre a mesma página, servida pelo próprio aparelho.
 - **Tema**: o do Craft Panel (Windows XP).
-- **Ferramentas**: carregadas do telefone para o ESP na hora — nada de ferramenta fica gravado no aparelho, só os
-  motores. A primeira categoria é **Rede Wi-Fi**: varredura e teste de senha (dicionário) da própria rede. Tudo é
-  para estudo e uso em redes e aparelhos seus.
+- **Ferramentas**: rodam nativas no ESP; o catálogo vem do firmware e o app só desenha. A primeira categoria é
+  **Rede Wi-Fi**, com o **ESPZcrack**: captura de handshake (PMKID) da própria rede para estudo. Tudo é para estudo
+  e uso em redes e aparelhos seus.
 
 Sem display, encoder nem cartão SD: os pinos ficam livres para os módulos. Pinos e ligações estão em
 [docs/hardware.md](docs/hardware.md).
@@ -34,29 +34,19 @@ São três abas: **Ferramentas**, **Aparelho** e **Console**. As ferramentas fic
 
 | Aba › categoria | O que tem |
 |---|---|
-| **Ferramentas › Rede Wi-Fi** | Varredura de redes e teste de senha (dicionário). Ver detalhes abaixo. |
-| **Ferramentas › Infravermelho** | Aprender e enviar controles remotos; `.ir` do Flipper. Ver detalhes abaixo. |
+| **Ferramentas › Rede Wi-Fi** | ESPZcrack: varredura de redes e captura de handshake (PMKID). Ver detalhes abaixo. |
 | **Ferramentas › Pinos / GPIO** | Ligar, desligar e piscar o LED da placa. Nos pinos livres: modo (saída, entrada, pull-up/down, PWM), ler o nível e ler a tensão em mV (32, 33, 36 e 39). |
 | **Aparelho** | Informações (firmware, Wi-Fi, memória, bateria), Wi-Fi (buscar, conectar, esquecer), trocar PIN, reiniciar e mapa de pinos. |
 | **Console** | O histórico do aparelho, ao vivo. |
 
-Na categoria **Infravermelho**:
-- **Aprender:** aprende botões de controle remoto.
-  - Reconhece NEC, NECext, Samsung32, RC5, RC5X e Sony (SIRC de 12, 15 e 20 bits).
-  - O que não reconhece fica gravado bruto.
-- **Controle remoto:** monta controles com os botões aprendidos e envia com um toque.
-- **Arquivos `.ir`:** importa e exporta no formato do **Flipper Zero**. As bibliotecas de controles do Flipper servem
-  direto; RC6, Kaseikyo e outros entram no arquivo, mas ainda não são enviados.
-
-Os controles ficam guardados no celular (ou no navegador). Para levar para outro aparelho, exporte o `.ir`.
-
-Na aba **Ferramentas** (categoria **Rede Wi-Fi**):
+Na aba **Ferramentas** (categoria **Rede Wi-Fi**), o **ESPZcrack**:
 - **Varredura de redes:** lista as redes por perto com nome, BSSID, canal, sinal e tipo de segurança. Não conecta em nada.
-- **Teste de senha (dicionário):** avalia a força da senha de **uma rede sua**. Você escolhe o alvo na varredura e a
-  lista de senhas (a de exemplo, ou um `.txt` do telefone, uma senha por linha). O ESP tenta conectar com cada senha
-  e mostra o andamento ao vivo; se alguma serve, a rede é vulnerável a essa lista. Como o ESP sai do Wi-Fi de casa
-  durante o teste, **use pelo app (Bluetooth)**: pela rede a página cairia. **Teste só redes suas** — é estudo da
-  própria rede. A lista de senhas vem do telefone; nada fica no aparelho.
+- **Captura de handshake:** escolha o alvo na varredura. O ESP entra em modo monitor no canal da rede e captura
+  passivamente o **PMKID** do primeiro quadro EAPOL. Ele mostra o andamento ao vivo e, ao pegar, gera um arquivo
+  `.hc22000` (formato do **hashcat**) para você salvar. A quebra da senha é feita depois no PC (`hashcat -m 22000`)
+  ou no próprio celular — o ESP só captura, não quebra. Como o ESP sai do Wi-Fi de casa durante a captura, **use
+  pelo app (Bluetooth)**: pela rede a página cairia. **Só na sua própria rede** — é estudo da própria rede. O
+  material capturado nunca fica gravado no aparelho.
 
 ## Gravar o firmware
 
@@ -87,8 +77,8 @@ na tela e não fica em arquivo.
 - **Rede:** o ESP32 é só **cliente** da rede de casa, nunca ponto de acesso. A página recusa WebSocket aberto por outro site.
 - **Sem criptografia:** o Bluetooth e o WebSocket não são cifrados. Alguém capturando o rádio no momento da conexão
   poderia ler o PIN. Use em casa; o pareamento BLE com criptografia está nos próximos passos.
-- **Pinos:** o módulo `pino` só mexe nos pinos livres. Quando o último app desconecta, todos voltam a ser entrada, e o
-  infravermelho para de ouvir.
+- **Pinos:** o módulo `pino` só mexe nos pinos livres. Quando o último app desconecta, todos voltam a ser entrada, e a
+  captura do ESPZcrack para.
 
 Detalhes da última auditoria: [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md).
 
@@ -97,17 +87,16 @@ Detalhes da última auditoria: [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md).
 | Pasta | O que é |
 |---|---|
 | `firmware/` | PlatformIO (Arduino 2.x), C++. A página `web/` entra no firmware em gzip na hora de compilar. |
-| `web/` | A página: `app.js` (abas e conexão), `ir.js` (protocolos e `.ir`), `ferramentas.js` (catálogo e Wi-Fi), tema XP. |
+| `web/` | A página: `app.js` (abas e conexão), `ferramentas.js` (catálogo e ESPZcrack), tema XP. |
 | `android/` | App Kotlin: WebView com a página e a ponte Bluetooth. Veja [android/README.md](android/README.md). |
 | `docs/` | [protocolo.md](docs/protocolo.md) (o contrato entre aparelho e apps), [hardware.md](docs/hardware.md) e a auditoria. |
-| `testes/` | `ir.test.js` (protocolos de infravermelho, no node) e `protocolo.py` (contra o aparelho). |
+| `testes/` | `protocolo.py` (contra o aparelho). |
 | `ferramentas/` | `embutir_web.py` (página no firmware) e `wifi.py` (Wi-Fi pelo USB). |
 
 ```bash
 .venv/Scripts/pio run -d firmware                                  # compilar
 .venv/Scripts/pio run -d firmware -t upload --upload-port COM3     # gravar
-node --test testes/ir.test.js                                      # infravermelho
-ESPZ_PIN=... .venv/Scripts/python testes/protocolo.py <ip>         # protocolo no aparelho (mexe no LED e no IR)
+ESPZ_PIN=... .venv/Scripts/python testes/protocolo.py <ip>         # protocolo no aparelho (mexe no LED e no crack)
 cd android && ./gradlew testDebugUnitTest assembleRelease          # app (JAVA_HOME=/c/dev/jdk-17.0.2)
 ```
 
@@ -126,7 +115,7 @@ Também nos próximos passos: o pareamento BLE com criptografia.
 
 ## Licença e créditos
 
-MIT ([LICENSE](LICENSE)). Os decodificadores de infravermelho foram escritos do zero; do Flipper Zero, o ESPZ usa só o
-formato dos arquivos `.ir`. `web/xp.css` e os SVGs dos controles vêm do classic-stylesheets (MIT, aviso no arquivo).
+MIT ([LICENSE](LICENSE)). O ESPZcrack foi escrito do zero, sem código do Marauder. `web/xp.css` e os SVGs vêm do
+classic-stylesheets (MIT, aviso no arquivo).
 
 Desenvolvimento: Elias Bruno Silva e Claude Code.

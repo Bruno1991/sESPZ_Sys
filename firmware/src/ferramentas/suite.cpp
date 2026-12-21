@@ -24,14 +24,9 @@ void catalogoFerramentas(JsonVariant v) {
   JsonArray cats = v["categorias"].to<JsonArray>();
 
   JsonArray rede = categoria(cats, "Rede Wi-Fi", "wifi");
-  ferramenta(rede, "wifi_scan", "Varredura de redes", "wifi",
-             "Lista as redes por perto com nome, canal, sinal, tipo de segurança e BSSID. Não conecta em nada.");
-  ferramenta(rede, "wifi_senha", "Teste de senha (dicionário)", "wifi",
-             "Avalia a força da senha de UMA rede sua, tentando uma lista de senhas uma por uma. Estudo da própria rede.");
-
-  JsonArray ir = categoria(cats, "Infravermelho", "controle");
-  ferramenta(ir, "ir", "Controle remoto", "controle",
-             "Aprende e envia botões de controle remoto; monta controles e importa/exporta .ir do Flipper.");
+  ferramenta(rede, "espzcrack", "ESPZcrack — captura de handshake", "wifi",
+             "Varre as redes, captura o PMKID/handshake de UMA rede sua e exporta o hc22000 para o telefone. A quebra "
+             "é feita no PC/celular (hashcat). Estudo da própria rede.");
 
   JsonArray pinos = categoria(cats, "Pinos / GPIO", "chip");
   ferramenta(pinos, "pinos", "Pinos e LED da placa", "chip",

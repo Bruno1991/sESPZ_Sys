@@ -9,13 +9,6 @@
 #define PINO_BOOT 0        // botão BOOT: segurar 5 s apaga PIN e Wi-Fi
 #define SEGURAR_BOOT_MS 5000
 
-// Infravermelho (RMT, 1 tick = 1 µs)
-#define PINO_IR_TX 25      // emissor por transistor, ativo em nível alto
-#define PINO_IR_RX 35      // receptor tipo TSOP/VS1838 (saída em nível baixo com sinal)
-#define IR_MAX_TEMPOS 1024 // marcas e espaços de um sinal
-#define IR_FIM_US 12000    // silêncio que encerra uma captura
-#define IR_APRENDER_MAX_S 30
-
 // Bateria: divisor 100k/100k no GPIO34 (metade da tensão); abaixo do mínimo, sem bateria
 #define PINO_BATERIA 34
 #define BATERIA_DIVISOR 2.0f
@@ -38,6 +31,6 @@
 #define ENTRAR_MS 60000    // prazo para mandar o PIN depois de conectar
 #define FILA_MAX_BYTES 16384  // mensagens recebidas esperando o loop()
 
-// Ferramentas (teste de senha Wi-Fi: o telefone abastece a fila em lotes)
-#define FILA_SENHAS_MAX 40      // senhas esperando teste no ESP; o telefone reabastece quando esvazia
-#define SENHA_TENTATIVA_MS 6000 // tempo máximo esperando uma conexão antes de dar a senha como errada
+// ESPZcrack: captura de PMKID/handshake no modo monitor
+#define CRACK_CAPTURA_MAX_S 120 // tempo máximo de uma captura antes de desistir sozinha
+#define CRACK_ESSID_MAX 32      // tamanho máximo do nome da rede

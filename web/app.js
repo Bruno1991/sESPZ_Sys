@@ -3,16 +3,16 @@
 // (Bluetooth, pela ponte EspzNativo). Moldura e componentes do Craft Panel (tema XP). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-// Infravermelho e Pinos são categorias dentro de Ferramentas (ver web/ferramentas.js), não abas próprias.
+// As ferramentas (ESPZcrack, Pinos) são categorias dentro de Ferramentas (ver web/ferramentas.js), não abas próprias.
 const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
-const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, ir: { ouvindo: false, ultimo: null, editar: false } };
+const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
 const PINOS = [
   [2, 'LED azul da placa · livre no módulo pino', 'livre'], [4, 'Livre', 'livre'], [13, 'Livre', 'livre'], [14, 'Livre', 'livre'],
   [17, 'Livre', 'livre'], [32, 'Livre · analógico', 'livre'], [33, 'Livre · analógico', 'livre'],
   [36, 'Livre · só entrada, analógico', 'livre'], [39, 'Livre · só entrada, analógico', 'livre'],
-  [25, 'Infravermelho: emissor (por transistor)', 'ocupado'], [35, 'Infravermelho: receptor (VS1838/TSOP)', 'ocupado'],
+  [25, 'Livre (era infravermelho)', 'livre'], [35, 'Livre · só entrada, analógico (era infravermelho)', 'livre'],
   [34, 'Bateria (divisor 100k/100k)', 'ocupado'],
   [18, 'Reservado: CC1101 SCK (sub-GHz)', 'reserva'], [19, 'Reservado: CC1101 MISO', 'reserva'], [23, 'Reservado: CC1101 MOSI', 'reserva'],
   [5, 'Reservado: CC1101 CS', 'reserva'], [27, 'Reservado: CC1101 GDO0', 'reserva'], [26, 'Reservado: CC1101 GDO2', 'reserva'],
@@ -333,47 +333,7 @@ function drawPanel() {
   ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
-// ---------- Infravermelho: controles remotos guardados no app ----------
-const controles = {
-  lista() { try { return JSON.parse(localStorage.getItem('espz-controles')) || []; } catch { return []; } },
-  salvar(l) { localStorage.setItem('espz-controles', JSON.stringify(l)); },
-  atual() {
-    const l = this.lista();
-    if (!l.length) { l.push({ nome: 'Meu controle', botoes: [] }); this.salvar(l); }
-    const i = Math.min(Number(localStorage.getItem('espz-controle') || 0), l.length - 1);
-    return { l, i, c: l[i] };
-  },
-  escolher(i) { localStorage.setItem('espz-controle', String(i)); },
-};
-
-async function enviarIr(b) {
-  try {
-    const { freq, duty, tempos } = IR.paraEnviar(b);
-    await chamar('ir', 'enviar', freq, duty, tempos);
-    balloon(`Enviado: ${b.nome || IR.descrever(b)}`, 'controle', 2500);
-  } catch (err) { showError(err); }
-}
-
-async function aprenderIr() {
-  try {
-    await chamar('ir', 'aprender', 10);
-    state.ir.ouvindo = true;
-    state.ir.ultimo = null;
-    drawPanel();
-  } catch (err) { showError(err); }
-}
-
-conexao.ouvir('ir', 'sinal', ({ tempos }) => {
-  state.ir.ouvindo = false;
-  state.ir.ultimo = IR.botaoDe('', tempos);
-  if (Ferramentas.ativa('ir')) drawPanel();
-});
-conexao.ouvir('ir', 'fim', () => {
-  state.ir.ouvindo = false;
-  balloon('Nenhum sinal recebido. Aponte o controle para o receptor e tente de novo.', 'info');
-  if (Ferramentas.ativa('ir')) drawPanel();
-});
-
+// ---------- salvar arquivo (download no navegador; Downloads/ESPZ pelo app Android) ----------
 function baixarTexto(nome, texto) {
   if (NATIVO?.salvar) {
     const r = NATIVO.salvar(nome, texto);
@@ -384,93 +344,6 @@ function baixarTexto(nome, texto) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-function importarIr() {
-  const pick = el('input', { type: 'file', accept: '.ir,text/plain', hidden: true });
-  pick.addEventListener('change', async () => {
-    const f = pick.files[0];
-    pick.remove();
-    if (!f) return;
-    try {
-      const { botoes, erros } = IR.lerArquivo(await f.text());
-      const { l } = controles.atual();
-      l.push({ nome: f.name.replace(/\.ir$/i, '').slice(0, 40) || 'Importado', botoes });
-      controles.salvar(l);
-      controles.escolher(l.length - 1);
-      balloon(`${botoes.length} botão(ões) importado(s) de ${f.name}.`);
-      if (erros.length) message('Importar', `Alguns botões ficaram de fora:\n${erros.join('\n')}`, 'info');
-      drawPanel();
-    } catch (err) { showError(err); }
-  });
-  document.body.append(pick);
-  pick.click();
-}
-
-function drawIr(panel) {
-  const { l, i, c } = controles.atual();
-  const salvarControle = () => { controles.salvar(l); drawPanel(); };
-
-  // Aprender
-  const aprender = fieldset('Aprender um botão');
-  if (state.ir.ouvindo) {
-    aprender.append(note('controle', 'Ouvindo por 10 segundos… aponte o controle para o receptor do ESPZ e aperte o botão uma vez.',
-      button('Parar', async () => { state.ir.ouvindo = false; await chamar('ir', 'parar').catch(() => {}); drawPanel(); })));
-  } else if (state.ir.ultimo) {
-    const b = state.ir.ultimo;
-    const nome = el('input', { type: 'text', maxLength: 40, placeholder: 'Ex.: Liga, Volume +', 'aria-label': 'Nome do botão' });
-    aprender.append(el('p', {}, b.tipo === 'raw' ? 'Sinal recebido (protocolo desconhecido, fica gravado bruto): ' : 'Sinal reconhecido: ', el('b', {}, IR.descrever(b))),
-      el('form', { className: 'row', onsubmit: (event) => {
-        event.preventDefault();
-        c.botoes.push({ ...b, nome: nome.value.trim() || `Botão ${c.botoes.length + 1}` });
-        state.ir.ultimo = null;
-        salvarControle();
-      } }, el('div', { className: 'grow' }, nome), el('button', { type: 'submit', className: 'primary' }, 'Salvar no controle')),
-      el('div', { className: 'buttons' }, button('Testar', () => enviarIr(b), { ico: 'play' }), button('Aprender de novo', aprenderIr), button('Descartar', () => { state.ir.ultimo = null; drawPanel(); })));
-    setTimeout(() => nome.focus());
-  } else {
-    aprender.append(el('div', { className: 'row' }, button('Aprender sinal', aprenderIr, { ico: 'controle', cls: 'primary' }),
-      el('span', { className: 'muted' }, 'Reconhece NEC, NECext, Samsung32, RC5, RC5X e Sony (SIRC); o resto fica gravado bruto.')));
-  }
-
-  // Controle atual
-  const escolha = dropdown({ 'aria-label': 'Controle', onchange: (event) => { controles.escolher(Number(event.target.value)); drawPanel(); } },
-    l.map((x, k) => [String(k), `${x.nome} (${x.botoes.length})`]), String(i));
-  const ferramentas = el('div', { className: 'row' }, el('div', { className: 'grow' }, escolha.wrap),
-    button('Novo', async () => {
-      const r = await askFields('Novo controle', 'Nome do controle (TV da sala, ar-condicionado…):', [{ label: 'Nome:', max: 40 }], 'Criar');
-      if (!r) return;
-      l.push({ nome: r[0].trim() || 'Controle', botoes: [] });
-      controles.escolher(l.length - 1);
-      salvarControle();
-    }, { ico: 'plus', cls: 'small' }),
-    button(state.ir.editar ? 'Pronto' : 'Editar', () => { state.ir.editar = !state.ir.editar; drawPanel(); }, { cls: 'small' }));
-  const grade = c.botoes.length
-    ? el('div', { className: 'controle' }, c.botoes.map((b, k) => (state.ir.editar
-      ? el('div', { className: 'controle-editar' }, el('span', {}, b.nome), el('small', { className: 'muted' }, IR.descrever(b)),
-        el('div', { className: 'row' },
-          button('Nome', async () => {
-            const r = await askFields('Renomear botão', '', [{ label: 'Nome:', value: b.nome, max: 40 }], 'Salvar');
-            if (r) { b.nome = r[0].trim() || b.nome; salvarControle(); }
-          }, { cls: 'small' }),
-          button('', () => { c.botoes.splice(k, 1); salvarControle(); }, { ico: 'trash', cls: 'small', title: `Apagar ${b.nome}` })))
-      : button(b.nome, () => enviarIr(b), { cls: 'tecla', title: IR.descrever(b) }))))
-    : el('p', { className: 'empty' }, 'Nenhum botão neste controle. Aprenda um sinal acima ou importe um arquivo .ir do Flipper.');
-  const arquivo = el('div', { className: 'buttons' },
-    button('Importar .ir', importarIr, { ico: 'up' }),
-    button('Exportar .ir', () => baixarTexto(`${c.nome.replace(/[^\w-]+/g, '_')}.ir`, IR.gravarArquivo(c.botoes)), { ico: 'disk', disabled: !c.botoes.length }),
-    state.ir.editar ? button('Renomear controle', async () => {
-      const r = await askFields('Renomear controle', '', [{ label: 'Nome:', value: c.nome, max: 40 }], 'Salvar');
-      if (r) { c.nome = r[0].trim() || c.nome; salvarControle(); }
-    }) : null,
-    state.ir.editar ? button('Apagar controle', async () => {
-      if (!await ask('Apagar controle', `Apagar ${c.nome} com ${c.botoes.length} botão(ões)?`, 'Apagar', 'kill')) return;
-      l.splice(i, 1);
-      controles.escolher(0);
-      salvarControle();
-    }, { ico: 'trash' }) : null);
-  panel.append(aprender, fieldset('Controle remoto', ferramentas, grade, arquivo),
-    el('p', { className: 'muted' }, 'Os controles ficam guardados neste aparelho (celular ou navegador). Para levar para outro, exporte o .ir: é o mesmo formato do Flipper Zero.'));
 }
 
 // ---------- Pinos ----------

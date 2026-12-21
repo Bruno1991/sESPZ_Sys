@@ -56,21 +56,15 @@ using Args = JsonArrayConst;
 bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro);
 void soltarPinos();      // a última sessão saiu: tudo volta a entrada
 
-void iniciarIr();
-bool chamarIr(const char *fn, Args a, JsonVariant valor, String &erro);
-void cuidarIr();
-void pararIr();
-bool autotesteIr();      // com um fio do GPIO25 ao GPIO35
-
 // Suíte: catálogo das ferramentas (categorias e ferramentas), a fonte da verdade que o app lê por sistema.catalogo.
 void catalogoFerramentas(JsonVariant v);
 
-// Ferramentas: motores genéricos comandados e abastecidos pelo app (nada fica fixo no firmware). Wi-Fi: varredura
-// e teste de senha por dicionário da própria rede do dono.
-void iniciarFerramentas();
-bool chamarFerramentas(const char *fn, Args a, JsonVariant valor, String &erro);
-void cuidarFerramentas();
-void pararFerramentas();     // ninguém conectado: interrompe o que estava rodando
-bool ferramentasOcupado();
+// ESPZcrack (Rede Wi-Fi): varredura de redes e captura de PMKID/handshake da própria rede do dono. Roda nativo no
+// ESP (modo monitor); o telefone guarda o hc22000 e faz a quebra (hashcat no PC/A23).
+void iniciarCrack();
+bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro);
+void cuidarCrack();
+void pararCrack();           // ninguém conectado: interrompe a captura
+bool crackOcupado();
 
 int bateriaMv();         // -1 sem bateria

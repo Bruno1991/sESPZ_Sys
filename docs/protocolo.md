@@ -71,45 +71,42 @@ o histórico (`log`).
 | | `ler` | `n` | `0` ou `1` |
 | | `analogico` | `n` | milivolts |
 | | `pwm` | `n, freq, 0-255` | `null` (no máximo 4 pinos com PWM, um timer cada) |
-| `ir` | `enviar` | `freq, duty, tempos` | `null` (tempos em µs: marca, espaço, marca, …; até 1024) |
-| | `aprender` | `segundos` | `null`; o sinal chega no evento `ir/sinal` |
-| | `parar` | — | `null` |
-| `ferramentas` | `motores` | — | `["wifi_scan","wifi_senha"]` (o que o firmware aceita) |
-| | `wifi_scan` | — | `{ok:true}`; a lista chega no evento `ferramentas/wifi_redes` |
-| | `wifi_iniciar` | `ssid, bssid`\|`null`, `canal` | `{ok:true}`; começa o teste de senha |
-| | `wifi_lote` | `[senhas], fim` | `{aceitas, fila, max}`; abastece a fila (o último lote com `fim:true`) |
-| | `wifi_parar` | — | `{ok:true}` |
+| `crack` | `scan` | — | `{ok:true}`; a lista chega no evento `crack/redes` |
+| | `capturar` | `ssid, bssid, canal` | `{ok:true}`; começa a captura de PMKID no modo monitor |
+| | `parar` | — | `{ok:true}` |
 
-Pinos: só os livres (ver [hardware.md](hardware.md)). O infravermelho confere o sinal inteiro antes de alocar:
-no máximo 1024 tempos de até 1 s e 3 s no total. Quando a última conexão cai, os pinos mexidos voltam a ser entrada e o
-infravermelho para de ouvir.
+Pinos: só os livres (ver [hardware.md](hardware.md)). Quando a última conexão cai, os pinos mexidos voltam a ser
+entrada e a captura do ESPZcrack para.
 
 ## Eventos (do aparelho para todos os conectados)
 
 ```json
-← {"t":"evento","mod":"ir","nome":"sinal","dados":{"tempos":[9000,4500,560,560,...]}}
-← {"t":"evento","mod":"ir","nome":"fim","dados":{}}                    aprender acabou sem sinal
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[{"ssid":"Casa","rssi":-60,"aberta":false}]}}
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[],"erro":"A busca não começou; tente de novo"}}
 ← {"t":"evento","mod":"sistema","nome":"wifi","dados":{"ok":true,"ip":"10.9.21.14"}}
-← {"t":"evento","mod":"ferramentas","nome":"wifi_redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
-← {"t":"evento","mod":"ferramentas","nome":"progresso","dados":{"testadas":7,"puladas":0,"fila":33,"atual":"senha123","rodando":true}}
-← {"t":"evento","mod":"ferramentas","nome":"resultado","dados":{"achou":false,"testadas":64,"puladas":0}}
+← {"t":"evento","mod":"crack","nome":"redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
+← {"t":"evento","mod":"crack","nome":"progresso","dados":{"pacotes":312,"eapol":2,"segundos":18,"rodando":true}}
+← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"pmkid","hc22000":"WPA*01*...","rede":"Casa","pacotes":420}}
 ← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
 ← {"t":"log","linha":"12s Wi-Fi conectado: http://10.9.21.14"}
 ```
 
 ## Ferramentas
 
-As ferramentas rodam nativas no ESP; o catálogo (`sistema.catalogo`) diz quais existem. O alvo e os dados (lista de
-senhas) vêm do app em tempo real, nada fica gravado no aparelho. Primeira categoria: **Rede Wi-Fi**.
+As ferramentas rodam nativas no ESP; o catálogo (`sistema.catalogo`) diz quais existem. O alvo vem do app em tempo
+real, nada de material de captura fica gravado no aparelho. Categorias atuais: **Rede Wi-Fi** (ESPZcrack) e
+**Pinos/GPIO**.
 
-- **Varredura** (`wifi_scan`): lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta).
-- **Teste de senha** (`wifi_senha`): avalia a força da senha de uma rede do próprio dono. O app manda a lista de
-  senhas em lotes (`wifi_lote`); o ESP tenta conectar com cada uma e avisa o andamento e o resultado. Enquanto roda,
-  o ESP sai do Wi-Fi de casa, então o controle é pelo Bluetooth; a rede volta ao terminar. O `atual` (senha em teste)
-  só aparece no evento de progresso, nunca no log. Senhas fora de 8–63 caracteres entram em `puladas`. Use só em
-  redes suas — é estudo da própria rede.
+- **ESPZcrack** (`crack`): captura de handshake da própria rede para estudo.
+  - `scan`: lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta) no evento `crack/redes`. Reaproveita
+    a varredura para escolher o alvo.
+  - `capturar` (`ssid, bssid, canal`): entra em modo monitor (promíscuo) no canal do alvo e captura passivamente o
+    **PMKID** do primeiro quadro EAPOL. Vai avisando `crack/progresso` (pacotes, eapol, segundos) e, ao pegar,
+    manda `crack/resultado` com o `hc22000` (formato hashcat `WPA*01*...`) para quebrar no PC (`hashcat -m 22000`) ou
+    no A23. Enquanto captura, o ESP sai do Wi-Fi de casa, então o controle é pelo Bluetooth; a rede volta ao parar.
+  - `parar`: encerra a captura e devolve a rede.
+  - O material de captura (PMKID/hc22000) vai só nos eventos, **nunca no log**. Use só em redes suas — é estudo da
+    própria rede.
 
 ## Ponte do app Android
 
@@ -129,5 +126,5 @@ objeto `EspzNativo`; a página usa ele no lugar do WebSocket quando ele existe.
 | `window.espzNativo.receber(json)` | chegou uma mensagem inteira (já remontada dos pedaços) |
 | `window.espzNativo.status(s)` | `procurando`, `conectando`, `conectado`, `desconectado` ou `erro:<texto>` |
 
-Arquivos (`.ir` do Flipper) entram pelo seletor de arquivos da WebView (`<input type=file>`) e saem por
-`EspzNativo.salvar`; no navegador, por download comum.
+Arquivos (ex.: o `.hc22000` que o ESPZcrack produz) saem por `EspzNativo.salvar`; no navegador, por download comum.
+Dados de entrada (wordlists) entram pelo seletor de arquivos da WebView (`<input type=file>`).
