@@ -169,14 +169,13 @@ static void infoSistema(JsonVariant v) {
   m.add("sistema");
   m.add("pino");
   m.add("ir");
-  m.add("pet");
+  m.add("ferramentas");
 }
 
 static void enviarEstado(uint32_t canal) {
   JsonDocument j;
   j["t"] = "estado";
   infoSistema(j.as<JsonVariant>());
-  petJson(j["pet"].to<JsonObject>());
   if (canal) return enviarJson(canal, j);
   String s;
   serializeJson(j, s);
@@ -187,6 +186,7 @@ static void enviarEstado(uint32_t canal) {
 static void ninguemMais() {
   soltarPinos();
   pararIr();
+  pararFerramentas();
 }
 
 static void entrou(Sessao &s) {
@@ -254,8 +254,10 @@ static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &err
   if (!strcmp(fn, "info")) {
     infoSistema(valor.to<JsonObject>());
   } else if (!strcmp(fn, "redes")) {
+    if (redePausada()) return erro = "A ferramenta de rede está usando o Wi-Fi", false;
     if (!buscarRedes()) return erro = "Espere o teste da rede nova terminar", false;
   } else if (!strcmp(fn, "wifi")) {
+    if (redePausada()) return erro = "A ferramenta de rede está usando o Wi-Fi", false;
     const char *ssid = a[0] | "";
     const char *senha = a[1] | "";
     if (!ssid[0] || strlen(ssid) > 32 || strlen(senha) > 63) return erro = "Nome ou senha inválidos", false;
@@ -296,7 +298,7 @@ static void chamar(uint32_t canal, JsonDocument &j) {
   if (!strcmp(mod, "sistema")) ok = chamarSistema(fn, a, valor, erro);
   else if (!strcmp(mod, "pino")) ok = chamarPino(fn, a, valor, erro);
   else if (!strcmp(mod, "ir")) ok = chamarIr(fn, a, valor, erro);
-  else if (!strcmp(mod, "pet")) ok = chamarPet(fn, a, valor, erro);
+  else if (!strcmp(mod, "ferramentas")) ok = chamarFerramentas(fn, a, valor, erro);
   else ok = false, erro = String("módulo ") + mod + " não existe";
   if (erro.isEmpty() && !ok) erro = "falhou";
   r["ok"] = ok;

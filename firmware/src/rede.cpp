@@ -16,7 +16,22 @@ static AsyncWebSocket ws("/ws");
 
 static String ssidSalvo, senhaSalva, ssidNovo, senhaNova;
 static bool tentando = false, testandoNova = false, conectado = false, buscando = false;
+static bool pausada = false;  // uma ferramenta (ferramentas.cpp) está usando o Wi-Fi
 static uint32_t tentativaDesde = 0;
+
+// Enquanto pausada, a rede não encosta no Wi-Fi: quem manda é a ferramenta. Ao voltar, zera o estado e deixa a
+// reconexão normal religar a rede de casa.
+void redePausar(bool p) {
+  if (p == pausada) return;
+  pausada = p;
+  if (p) {
+    tentando = testandoNova = buscando = conectado = false;
+  } else {
+    registrar("Wi-Fi: ferramenta liberou a rede");
+    estadoMudou();
+  }
+}
+bool redePausada() { return pausada; }
 
 static void tentar(const String &s, const String &p) {
   WiFi.disconnect();
@@ -57,6 +72,7 @@ void esquecerRede() {
 }
 
 bool buscarRedes() {
+  if (pausada) return false;       // a ferramenta de rede está usando o Wi-Fi
   if (testandoNova) return false;  // interromper o teste deixaria a rede nova sem resultado
   if (buscando) return true;
   if (tentando) {  // a busca não funciona no meio de uma tentativa de reconexão
@@ -96,6 +112,7 @@ static void cuidarBusca() {
 }
 
 void cuidarRede() {
+  if (pausada) return;  // a ferramenta cuida do Wi-Fi
   if (buscando) cuidarBusca();
   bool on = WiFi.status() == WL_CONNECTED;
   if (on && !conectado) {

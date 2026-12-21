@@ -1,22 +1,23 @@
 # ESPZ
 
 O ESPZ transforma um **ESP32 DevKit V1** num aparelho de bolso estilo Flipper Zero, comandado pelo celular. O ESP32
-guarda só o sistema: rede, Bluetooth, pinos, infravermelho e o pet. Os programas ficam no app.
+guarda só o sistema: rede, Bluetooth, pinos, infravermelho e os motores das ferramentas. As ferramentas ficam no app.
 
 - **App Android** (`ESPZ`): conecta por **Bluetooth**, não precisa de Wi-Fi.
 - **Navegador**: na rede de casa, `http://espz.local` abre a mesma página, servida pelo próprio aparelho.
 - **Tema**: o do Craft Panel (Windows XP).
-- **Pet**: um **creeper** que vive no aparelho, como o golfinho do Flipper. Ele ganha experiência quando você usa o
-  ESPZ e fica entediado se ninguém mexe.
+- **Ferramentas**: carregadas do telefone para o ESP na hora — nada de ferramenta fica gravado no aparelho, só os
+  motores. A primeira categoria é **Rede Wi-Fi**: varredura e teste de senha (dicionário) da própria rede. Tudo é
+  para estudo e uso em redes e aparelhos seus.
 
 Sem display, encoder nem cartão SD: os pinos ficam livres para os módulos. Pinos e ligações estão em
 [docs/hardware.md](docs/hardware.md).
 
 ## Começar
 
-1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.2.0.bin` da Release e use o comando de
+1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.3.0.bin` da Release e use o comando de
    [Gravar o firmware](#gravar-o-firmware).
-2. **Instalar o app** `espz-0.2.0.apk` no celular (Android 8 ou mais novo).
+2. **Instalar o app** `espz-0.3.0.apk` no celular (Android 8 ou mais novo).
 3. **Primeira conexão:**
    - Abra o app com o ESPZ ligado por perto; ele procura sozinho.
    - O aparelho novo pede para **criar um PIN** de 6 números. Ele é pedido em toda conexão, pelo Bluetooth ou pela rede.
@@ -31,7 +32,7 @@ conectar cria um PIN novo.
 
 | Aba | O que tem |
 |---|---|
-| **Pet** | O creeper animado, com nível, experiência e humor. "Fazer carinho" e "Mudar nome". |
+| **Ferramentas** | Ferramentas por categoria, carregadas do telefone. Hoje, **Rede Wi-Fi**: varredura e teste de senha (dicionário). Ver detalhes abaixo. |
 | **Infravermelho** | Ver detalhes abaixo. |
 | **Pinos** | Ligar, desligar e piscar o LED da placa. Nos pinos livres: modo (saída, entrada, pull-up/down, PWM), ler o nível e ler a tensão em mV (32, 33, 36 e 39). |
 | **Aparelho** | Informações (firmware, Wi-Fi, memória, bateria), Wi-Fi (buscar, conectar, esquecer), trocar PIN, reiniciar e mapa de pinos. |
@@ -47,21 +48,29 @@ Na aba **Infravermelho**:
 
 Os controles ficam guardados no celular (ou no navegador). Para levar para outro aparelho, exporte o `.ir`.
 
+Na aba **Ferramentas** (categoria **Rede Wi-Fi**):
+- **Varredura de redes:** lista as redes por perto com nome, BSSID, canal, sinal e tipo de segurança. Não conecta em nada.
+- **Teste de senha (dicionário):** avalia a força da senha de **uma rede sua**. Você escolhe o alvo na varredura e a
+  lista de senhas (a de exemplo, ou um `.txt` do telefone, uma senha por linha). O ESP tenta conectar com cada senha
+  e mostra o andamento ao vivo; se alguma serve, a rede é vulnerável a essa lista. Como o ESP sai do Wi-Fi de casa
+  durante o teste, **use pelo app (Bluetooth)**: pela rede a página cairia. **Teste só redes suas** — é estudo da
+  própria rede. A lista de senhas vem do telefone; nada fica no aparelho.
+
 ## Gravar o firmware
 
 Precisa do Python com o `esptool` (`pip install esptool`). Com o ESP32 no USB:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.2.0.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.3.0.bin
 ```
 
-O `espz-firmware-0.2.0.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
-**Ele apaga as configurações guardadas**: Wi-Fi, PIN e o pet voltam do zero. Use na primeira gravação.
+O `espz-firmware-0.3.0.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
+**Ele apaga as configurações guardadas**: Wi-Fi e PIN voltam do zero. Use na primeira gravação.
 
-Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.2.0.bin`, no endereço `0x10000`:
+Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.3.0.bin`, no endereço `0x10000`:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.2.0.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.3.0.bin
 ```
 
 Para compilar a partir do código, veja [Desenvolvimento](#desenvolvimento).
@@ -86,7 +95,7 @@ Detalhes da última auditoria: [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md).
 | Pasta | O que é |
 |---|---|
 | `firmware/` | PlatformIO (Arduino 2.x), C++. A página `web/` entra no firmware em gzip na hora de compilar. |
-| `web/` | A página: `app.js` (abas e conexão), `ir.js` (protocolos e `.ir`), `pet.js` (o creeper), tema XP. |
+| `web/` | A página: `app.js` (abas e conexão), `ir.js` (protocolos e `.ir`), `ferramentas.js` (catálogo e Wi-Fi), tema XP. |
 | `android/` | App Kotlin: WebView com a página e a ponte Bluetooth. Veja [android/README.md](android/README.md). |
 | `docs/` | [protocolo.md](docs/protocolo.md) (o contrato entre aparelho e apps), [hardware.md](docs/hardware.md) e a auditoria. |
 | `testes/` | `ir.test.js` (protocolos de infravermelho, no node) e `protocolo.py` (contra o aparelho). |

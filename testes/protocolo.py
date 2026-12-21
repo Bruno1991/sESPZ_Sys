@@ -2,7 +2,7 @@
 
   ESPZ_PIN=<pin> .venv/Scripts/python testes/protocolo.py 10.9.21.14
 
-Num aparelho sem dono, cria o PIN com ESPZ_PIN. Mexe no LED (GPIO2), envia infravermelho e faz carinho no pet.
+Num aparelho sem dono, cria o PIN com ESPZ_PIN. Mexe no LED (GPIO2), envia infravermelho e varre redes Wi-Fi.
 Precisa do pacote websockets (pip install websockets).
 """
 import asyncio, json, os, sys, time, urllib.error, urllib.request
@@ -72,9 +72,9 @@ async def main():
         m = await ler(ws, lambda m: m.get("t") == "entrou")
         conf("entra (ou cria o PIN e entra)", m and m["ok"], m)
         m = await ler(ws, lambda m: m.get("t") == "estado")
-        conf("estado depois de entrar, com pet", m and m["versao"] == "0.2.0" and "pet" in m and m["wifi"], m)
+        conf("estado depois de entrar", m and m["versao"] == "0.3.0" and "ferramentas" in m.get("modulos", []) and m["wifi"], m)
 
-        r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.2.0", r)
+        r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.3.0", r)
         r = await c.chamar("pino", "livres"); conf("pino.livres", r and r["valor"]["saida"] == [2, 4, 13, 14, 17, 32, 33], r)
         r = await c.chamar("pino", "escrever", 2, 1); conf("pino.escrever 2 1 (LED)", r and r["ok"], r)
         await asyncio.sleep(0.4)
@@ -114,12 +114,12 @@ async def main():
         r = await c.chamar("ir", "enviar", 38000, 33, [1000000] * 1000); conf("sinal de 1000 s recusado antes de alocar", r and not r["ok"] and "3 s" in r["erro"], r)
         r = await c.chamar("sistema", "info"); conf("memória intacta depois do sinal longo", r and r["valor"]["memoria"] > 50000, r)
 
-        r = await c.chamar("pet", "ver"); conf("pet.ver", r and r["ok"] and r["valor"]["nome"], r)
-        xp = r["valor"]["xp"]
-        r = await c.chamar("pet", "carinho"); conf("pet.carinho dá xp", r and r["valor"]["xp"] > xp, r)
-        r = await c.chamar("pet", "nome", "Teste"); conf("pet.nome", r and r["valor"]["nome"] == "Teste", r)
-        r = await c.chamar("pet", "nome", "x" * 17); conf("nome grande recusado", r and not r["ok"], r)
-        r = await c.chamar("pet", "nome", "Creeper"); conf("pet.nome de volta", r and r["ok"])
+        # Ferramentas (só a varredura: o teste de senha sai do Wi-Fi e derrubaria esta conexão de rede)
+        r = await c.chamar("ferramentas", "motores"); conf("ferramentas.motores", r and r["ok"] and "wifi_senha" in r["valor"], r)
+        r = await c.chamar("ferramentas", "wifi_scan"); conf("ferramentas.wifi_scan", r and r["ok"], r)
+        m = await ler(ws, lambda m: m.get("t") == "evento" and m.get("mod") == "ferramentas" and m["nome"] == "wifi_redes", 15)
+        conf(f"evento wifi_redes ({len(m['dados']['redes']) if m else 0} redes)", m and len(m["dados"]["redes"]) > 0 and "bssid" in m["dados"]["redes"][0])
+        r = await c.chamar("ferramentas", "wifi_lote", ["x"]); conf("wifi_lote sem teste recusado", r and not r["ok"], r)
 
         r = await c.chamar("sistema", "trocar_pin", "000000" if PIN != "000000" else "111111", "123456"); conf("trocar_pin com PIN errado", r and not r["ok"], r)
         r = await c.chamar("sistema", "redes"); conf("sistema.redes", r and r["ok"], r)

@@ -1,5 +1,5 @@
-// ESPZ: o ESP32 guarda só o sistema (rede, Bluetooth, pinos, infravermelho, pet). Os programas moram no app Android e
-// na página que o próprio aparelho serve. Contrato: docs/protocolo.md.
+// ESPZ: o ESP32 guarda só o sistema (rede, Bluetooth, pinos, infravermelho, ferramentas). As ferramentas moram no
+// app Android e na página que o próprio aparelho serve; o firmware traz só os motores. Contrato: docs/protocolo.md.
 #include "sistema.h"
 
 // ---------------------------------------------------------------- histórico
@@ -104,7 +104,7 @@ void setup() {
   pinMode(PINO_BOOT, INPUT_PULLUP);
   analogSetPinAttenuation(PINO_BATERIA, ADC_11db);
   iniciarSessoes();
-  iniciarPet();
+  iniciarFerramentas();
   iniciarIr();
   iniciarRede();
   iniciarBle();
@@ -115,7 +115,7 @@ void loop() {
   cuidarSessoes();
   cuidarRede();
   cuidarIr();
-  cuidarPet();
+  cuidarFerramentas();
   cuidarBoot();
   cuidarSerial();
   delay(2);

@@ -35,6 +35,8 @@ void cuidarRede();
 void testarRede(const String &ssid, const String &senha);
 void esquecerRede();
 bool buscarRedes();      // resultado no evento sistema/redes; false durante o teste de uma rede nova
+void redePausar(bool p); // enquanto pausada, o Wi-Fi é só da ferramenta (ferramentas.cpp)
+bool redePausada();
 bool redeConectada();
 String ipTexto();
 String nomeRede();
@@ -60,10 +62,12 @@ void cuidarIr();
 void pararIr();
 bool autotesteIr();      // com um fio do GPIO25 ao GPIO35
 
-void iniciarPet();
-bool chamarPet(const char *fn, Args a, JsonVariant valor, String &erro);
-void cuidarPet();
-void petUsou();          // o aparelho foi usado: humor e experiência
-void petJson(JsonVariant v);
+// Ferramentas: motores genéricos comandados e abastecidos pelo app (nada fica fixo no firmware). Wi-Fi: varredura
+// e teste de senha por dicionário da própria rede do dono.
+void iniciarFerramentas();
+bool chamarFerramentas(const char *fn, Args a, JsonVariant valor, String &erro);
+void cuidarFerramentas();
+void pararFerramentas();     // ninguém conectado: interrompe o que estava rodando
+bool ferramentasOcupado();
 
 int bateriaMv();         // -1 sem bateria

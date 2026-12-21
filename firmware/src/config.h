@@ -1,7 +1,7 @@
 #pragma once
 // Versão, pinos e limites do ESPZ. Pinos: docs/hardware.md (o que está medido e o que é proposta).
 
-#define VERSAO "0.2.0"
+#define VERSAO "0.3.0"
 #define NOME_REDE "espz"   // espz.local e nome no roteador
 #define NOME_BLE "ESPZ"
 
@@ -37,3 +37,7 @@
 #define ESTADO_MS 5000     // estado periódico para os conectados
 #define ENTRAR_MS 60000    // prazo para mandar o PIN depois de conectar
 #define FILA_MAX_BYTES 16384  // mensagens recebidas esperando o loop()
+
+// Ferramentas (teste de senha Wi-Fi: o telefone abastece a fila em lotes)
+#define FILA_SENHAS_MAX 40      // senhas esperando teste no ESP; o telefone reabastece quando esvazia
+#define SENHA_TENTATIVA_MS 6000 // tempo máximo esperando uma conexão antes de dar a senha como errada

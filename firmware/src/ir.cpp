@@ -149,7 +149,6 @@ void cuidarIr() {
     JsonArray a = j["tempos"].to<JsonArray>();
     for (int i = 0; i < n; i++) a.add(tempos[i]);
     registrar("IR: sinal com %d tempos", n);
-    petUsou();
     evento("ir", "sinal", j);
     return;
   }
@@ -162,7 +161,6 @@ void cuidarIr() {
 bool chamarIr(const char *fn, Args a, JsonVariant, String &erro) {
   if (!strcmp(fn, "enviar")) {
     if (!enviar(a, erro)) return false;
-    petUsou();
   } else if (!strcmp(fn, "aprender")) {
     int s = constrain(a[0] | 10, 1, IR_APRENDER_MAX_S);
     rmt_rx_stop(CANAL_RX);

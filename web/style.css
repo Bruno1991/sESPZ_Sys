@@ -143,19 +143,17 @@ progress { width: 100%; }
 /* no celular o painel lateral só repetiria as abas */
 @media (max-width: 760px) { #pane { display: none; } .pinos-livres .dropdown { min-width: 0; } }
 
-/* pet: o creeper em pixel art, ampliado sem borrar */
-canvas.pet, canvas.pet-mini { image-rendering: pixelated; image-rendering: crisp-edges; }
-canvas.pet-mini { width: 48px; height: 48px; flex: none; }
-.pet-tela { display: grid; grid-template-columns: auto minmax(220px, 1fr); gap: 18px; align-items: start; }
-@media (max-width: 760px) { .pet-tela { grid-template-columns: minmax(0, 1fr); justify-items: center; } .pet-info { width: 100%; } }
-.pet-palco { position: relative; overflow: hidden; width: 224px; padding: 16px 0 10px; display: grid; justify-items: center;
-  background: linear-gradient(180deg, #8fc7ff 0 62%, #6aa84f 62% 70%, #8b6b3d 70%); border: 2px solid; border-color: #555 #fff #fff #555; }
-.pet-palco canvas.pet { width: 160px; height: 210px; }
-.pet-info h2 { font-size: 20px; color: #003399; overflow-wrap: anywhere; }
-.pet-info .field { margin-top: 10px; }
-.coracao { position: absolute; bottom: 40%; color: #e0321c; font-size: 22px; pointer-events: none; animation: sobe 1.4s ease-out forwards; }
-@keyframes sobe { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-110px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .coracao { animation: none; opacity: 0; } }
+/* ferramentas: catálogo por categoria e teste de senha */
+.ferr-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.ferr-cartao { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 10px; min-height: 64px; }
+.ferr-cartao .ico.big { flex: none; margin-top: 2px; }
+.ferr-cartao b { display: block; color: #003399; }
+.ferr-cartao .muted { display: block; font-size: 12px; white-space: normal; }
+.seg { padding: 1px 6px; border: 1px solid; font-size: 12px; }
+.seg-ok { background: #e3f3e0; border-color: #6aa84f; }
+.seg-fraca { background: #fdf0d6; border-color: #d4a017; }
+.seg-aberta { background: #fde0dc; border-color: #d9502e; }
+#ferr-teste code, .note code { background: #fff; border: 1px solid #c9c9b6; padding: 0 4px; font-weight: bold; overflow-wrap: anywhere; }
 
 /* controle remoto */
 .controle { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 10px 0; }

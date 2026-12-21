@@ -67,7 +67,6 @@ bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro) {
     tirarPwm(n);
     pinMode(n, OUTPUT);
     digitalWrite(n, (a[1] | 0) ? HIGH : LOW);
-    petUsou();
   } else if (!strcmp(fn, "ler")) {
     if (!conferir(n, false, erro)) return false;
     valor.set(digitalRead(n));
@@ -90,7 +89,6 @@ bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro) {
       ledcChangeFrequency(canalPwm[n], freq, 8);
     }
     ledcWrite(canalPwm[n], duty);
-    petUsou();
   } else {
     return erro = String("pino.") + fn + " não existe", false;
   }

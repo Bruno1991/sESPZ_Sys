@@ -1,6 +1,6 @@
 # Protocolo ESPZ
 
-O ESP32 guarda só o sistema: hardware, rede, Bluetooth e o pet. Os programas moram no app (Android, por Bluetooth) e
+O ESP32 guarda só o sistema: hardware, rede, Bluetooth e os motores das ferramentas. As ferramentas moram no app (Android, por Bluetooth) e
 na página web (navegador, pela rede de casa). Os dois falam com o aparelho pelas **mesmas mensagens JSON**, só muda o
 transporte.
 
@@ -72,9 +72,11 @@ o histórico (`log`).
 | `ir` | `enviar` | `freq, duty, tempos` | `null` (tempos em µs: marca, espaço, marca, …; até 1024) |
 | | `aprender` | `segundos` | `null`; o sinal chega no evento `ir/sinal` |
 | | `parar` | — | `null` |
-| `pet` | `ver` | — | `{nome, nivel, xp, xpProximo, humor, idadeDias}` |
-| | `carinho` | — | o pet atualizado |
-| | `nome` | `novo` | o pet atualizado |
+| `ferramentas` | `motores` | — | `["wifi_scan","wifi_senha"]` (o que o firmware aceita) |
+| | `wifi_scan` | — | `{ok:true}`; a lista chega no evento `ferramentas/wifi_redes` |
+| | `wifi_iniciar` | `ssid, bssid`\|`null`, `canal` | `{ok:true}`; começa o teste de senha |
+| | `wifi_lote` | `[senhas], fim` | `{aceitas, fila, max}`; abastece a fila (o último lote com `fim:true`) |
+| | `wifi_parar` | — | `{ok:true}` |
 
 Pinos: só os livres (ver [hardware.md](hardware.md)). O infravermelho confere o sinal inteiro antes de alocar:
 no máximo 1024 tempos de até 1 s e 3 s no total. Quando a última conexão cai, os pinos mexidos voltam a ser entrada e o
@@ -88,15 +90,24 @@ infravermelho para de ouvir.
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[{"ssid":"Casa","rssi":-60,"aberta":false}]}}
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[],"erro":"A busca não começou; tente de novo"}}
 ← {"t":"evento","mod":"sistema","nome":"wifi","dados":{"ok":true,"ip":"10.9.21.14"}}
-← {"t":"evento","mod":"pet","nome":"mudou","dados":{...pet...}}
-← {"t":"estado", ...como sistema.info..., "pet":{...}, "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
+← {"t":"evento","mod":"ferramentas","nome":"wifi_redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
+← {"t":"evento","mod":"ferramentas","nome":"progresso","dados":{"testadas":7,"puladas":0,"fila":33,"atual":"senha123","rodando":true}}
+← {"t":"evento","mod":"ferramentas","nome":"resultado","dados":{"achou":false,"testadas":64,"puladas":0}}
+← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
 ← {"t":"log","linha":"12s Wi-Fi conectado: http://10.9.21.14"}
 ```
 
-## Pet
+## Ferramentas
 
-O creeper vive no ESP32 (memória interna). Ganha experiência quando o aparelho é usado (infravermelho, pinos) e com
-carinho; o humor cai devagar sem uso e sobe com uso e carinho. O app só desenha o que o aparelho manda.
+O firmware traz só os motores genéricos; a ferramenta, o alvo e os dados (lista de senhas) moram no app e chegam em
+tempo real, nada fica gravado no aparelho. Primeira categoria: **Rede Wi-Fi**.
+
+- **Varredura** (`wifi_scan`): lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta).
+- **Teste de senha** (`wifi_senha`): avalia a força da senha de uma rede do próprio dono. O app manda a lista de
+  senhas em lotes (`wifi_lote`); o ESP tenta conectar com cada uma e avisa o andamento e o resultado. Enquanto roda,
+  o ESP sai do Wi-Fi de casa, então o controle é pelo Bluetooth; a rede volta ao terminar. O `atual` (senha em teste)
+  só aparece no evento de progresso, nunca no log. Senhas fora de 8–63 caracteres entram em `puladas`. Use só em
+  redes suas — é estudo da própria rede.
 
 ## Ponte do app Android
 

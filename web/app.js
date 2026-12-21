@@ -3,9 +3,9 @@
 // (Bluetooth, pela ponte EspzNativo). Moldura e componentes do Craft Panel (tema XP). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-const TABS = [['pet', 'Pet', 'creeper'], ['ir', 'Infravermelho', 'controle'], ['pinos', 'Pinos', 'chip'],
+const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['ir', 'Infravermelho', 'controle'], ['pinos', 'Pinos', 'chip'],
   ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
-const state = { estado: null, tab: 'pet', notes: [], log: [], entrou: false, pet: null, redes: null, ir: { ouvindo: false, ultimo: null, editar: false } };
+const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, ir: { ouvindo: false, ultimo: null, editar: false } };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
 const PINOS = [
@@ -210,7 +210,6 @@ window.espzNativo = {
 // ---------- telas de entrada ----------
 function mostrar(qual) {
   for (const id of ['conectar', 'login', 'app']) $(id).hidden = id !== qual;
-  if (qual === 'conectar') Pet.cabeca($('conectar-pet').getContext('2d'), state.pet?.humor ?? 70);
 }
 
 let criando = false;
@@ -273,10 +272,8 @@ $('conectar-botao').addEventListener('click', () => NATIVO?.conectar());
 // ---------- estado ----------
 function onState(e) {
   state.estado = e;
-  if (e.pet) state.pet = e.pet;
   drawFrame();
   if (state.tab === 'aparelho') drawInfo();
-  if (state.tab === 'pet') drawPetStats();
 }
 
 function setStatus(texto) { const s = $('status-conexao'); if (s) s.textContent = texto; }
@@ -291,7 +288,7 @@ function drawFrame(force) {
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
-    group('Programas', 'servers', tabLink('pet'), tabLink('ir'), tabLink('pinos')),
+    group('Ferramentas', 'servers', tabLink('ferramentas'), tabLink('ir'), tabLink('pinos')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
       el('dt', {}, 'Conexão'), el('dd', {}, NATIVO ? 'Bluetooth' : 'Rede'),
@@ -333,74 +330,8 @@ $('tabs').addEventListener('keydown', (event) => {
 function drawPanel() {
   const panel = $('panel');
   panel.replaceChildren();
-  ({ pet: drawPet, ir: drawIr, pinos: drawPinos, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ ferramentas: Ferramentas.draw, ir: drawIr, pinos: drawPinos, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
-
-// ---------- Pet ----------
-const petAnim = { ctx: null, quadro: 0, piscarAte: 0 };
-
-function drawPet(panel) {
-  const p = state.pet || { nome: 'Creeper', nivel: 1, xp: 0, xpNivel: 0, xpProximo: 20, humor: 70, idadeDias: 0 };
-  const canvas = el('canvas', { className: 'pet', width: Pet.LARGURA, height: Pet.ALTURA, role: 'img', 'aria-label': `${p.nome}, o creeper` });
-  petAnim.ctx = canvas.getContext('2d');
-  const palco = el('div', { className: 'pet-palco', id: 'pet-palco' }, canvas);
-  panel.append(el('div', { className: 'pet-tela' }, palco,
-    el('div', { className: 'pet-info' },
-      el('h2', { id: 'pet-nome' }, p.nome),
-      el('p', { className: 'muted', id: 'pet-idade' }),
-      el('div', { className: 'field' }, el('label', { id: 'pet-nivel' }), el('progress', { id: 'pet-xp', max: 1, value: 0 })),
-      el('div', { className: 'field' }, el('label', { id: 'pet-humor' }), el('progress', { id: 'pet-humor-barra', max: 100, value: 0 })),
-      el('div', { className: 'buttons' },
-        button('Fazer carinho', carinho, { ico: 'gift', cls: 'primary' }),
-        button('Mudar nome', renomearPet, { ico: 'key' })),
-      note('info', 'Ele vive dentro do ESPZ. Ganha experiência quando você usa o aparelho (infravermelho, pinos) e com carinho. Sem uso, o humor cai devagar.'))));
-  drawPetStats();
-  animarPet();
-}
-
-function drawPetStats() {
-  const p = state.pet;
-  if (!p || !$('pet-nome')) return;
-  $('pet-nome').textContent = p.nome;
-  $('pet-idade').textContent = p.idadeDias === 1 ? '1 dia de vida' : `${p.idadeDias} dias de vida`;
-  $('pet-nivel').textContent = `Nível ${p.nivel} · ${p.xp - p.xpNivel} de ${p.xpProximo - p.xpNivel} XP`;
-  $('pet-xp').max = p.xpProximo - p.xpNivel;
-  $('pet-xp').value = p.xp - p.xpNivel;
-  $('pet-humor').textContent = `Humor: ${Pet.humorTexto(p.humor)} (${p.humor}%)`;
-  $('pet-humor-barra').value = p.humor;
-}
-
-function animarPet(t) {
-  if (state.tab !== 'pet' || !petAnim.ctx?.canvas.isConnected) return;
-  cancelAnimationFrame(petAnim.quadro);
-  const agora = t || performance.now();
-  if (!petAnim.piscarAte && Math.random() < 0.004) petAnim.piscarAte = agora + 160;
-  const piscar = petAnim.piscarAte > agora;
-  if (petAnim.piscarAte && !piscar) petAnim.piscarAte = 0;
-  Pet.desenhar(petAnim.ctx, { humor: state.pet?.humor ?? 70, t: agora, piscar });
-  petAnim.quadro = requestAnimationFrame(animarPet);
-}
-
-async function carinho() {
-  try {
-    state.pet = await chamar('pet', 'carinho');
-    drawPetStats();
-    const palco = $('pet-palco');
-    for (let i = 0; i < 3; i++) {
-      const c = el('span', { className: 'coracao', style: `left:${30 + Math.random() * 40}%;animation-delay:${i * 0.15}s` }, '♥');
-      palco?.append(c);
-      setTimeout(() => c.remove(), 1600);
-    }
-  } catch (err) { showError(err); }
-}
-
-async function renomearPet() {
-  const r = await askFields('Nome do pet', 'Como ele vai se chamar?', [{ label: 'Nome:', value: state.pet?.nome, max: 16 }], 'Salvar');
-  if (!r || !r[0].trim()) return;
-  try { state.pet = await chamar('pet', 'nome', r[0].trim()); drawPetStats(); } catch (err) { showError(err); }
-}
-
-conexao.ouvir('pet', 'mudou', (p) => { state.pet = p; drawPetStats(); });
 
 // ---------- Infravermelho: controles remotos guardados no app ----------
 const controles = {
@@ -710,7 +641,7 @@ function drawConsole(panel) {
 }
 
 // ---------- partida ----------
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.tab === 'pet') animarPet(); });
+Ferramentas.init();
 if (NATIVO) {
   mostrar('conectar');
   NATIVO.conectar();  // tenta logo o último ESPZ; se não achar, o botão procura de novo
