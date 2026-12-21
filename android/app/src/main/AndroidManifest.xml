@@ -18,6 +18,8 @@
         android:maxSdkVersion="28" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+    <!-- USB OTG (opcional): controla o ESPZ pelo cabo, transporte que não cai na captura do ESPZcrack -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -38,6 +40,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- espetar o ESPZ (CP2102) por OTG oferece abrir o app -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
         </activity>
     </application>
 </manifest>

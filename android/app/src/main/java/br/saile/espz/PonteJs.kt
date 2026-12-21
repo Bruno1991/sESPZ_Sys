@@ -12,12 +12,12 @@ class PonteJs(private val activity: MainActivity) {
     fun conectar() = activity.naPrincipal { activity.conectarComPermissoes() }
 
     @JavascriptInterface
-    fun desconectar() = activity.naPrincipal { activity.ble.desconectar() }
+    fun desconectar() = activity.naPrincipal { activity.desconectarAtivo() }
 
     @JavascriptInterface
     fun enviar(json: String) {
         if (json.length > Pedacos.MAXIMO) return
-        activity.naPrincipal { activity.ble.enviar(json) }
+        activity.naPrincipal { activity.enviarAtivo(json) }
     }
 
     @JavascriptInterface

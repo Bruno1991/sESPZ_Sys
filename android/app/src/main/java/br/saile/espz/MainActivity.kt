@@ -44,6 +44,9 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
 
     lateinit var ble: Ble
         private set
+    lateinit var usb: Usb
+        private set
+    private var usarUsb = false
     private lateinit var web: WebView
     private val main = Handler(Looper.getMainLooper())
     private var escolhaArquivo: ValueCallback<Array<Uri>>? = null
@@ -70,6 +73,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ble = Ble(this, this)
+        usb = Usb(this, this)
 
         // a página ocupa a área entre as barras do sistema; o fundo azul do tema aparece atrás delas
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -141,6 +145,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     }
 
     override fun onDestroy() {
+        usb.desconectar()
         ble.desconectar()
         web.destroy()
         super.onDestroy()
@@ -157,6 +162,12 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
         else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
     fun conectarComPermissoes() {
+        // Cabo OTG com o ESP espetado: usa a USB (não cai na captura do ESPZcrack). Senão, Bluetooth.
+        if (usb.temDispositivo()) {
+            usarUsb = true
+            return usb.conectar()
+        }
+        usarUsb = false
         val faltam = permissoesBle().filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (faltam.isNotEmpty()) return pedirPermissoes.launch(faltam.toTypedArray())
         if (!ble.bluetoothLigado) {
@@ -167,6 +178,15 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
             }
         }
         ble.conectar()
+    }
+
+    /** Manda uma mensagem pelo transporte ativo (USB se um cabo estiver em uso, senão Bluetooth). */
+    fun enviarAtivo(json: String): Boolean = if (usarUsb) usb.enviar(json) else ble.enviar(json)
+
+    /** Fecha a conexão ativa (chama os dois; cada um ignora se não estiver conectado). */
+    fun desconectarAtivo() {
+        usb.desconectar()
+        ble.desconectar()
     }
 
     override fun status(s: String) = chamarPagina("status", s)

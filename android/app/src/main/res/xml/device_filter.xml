@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptadores USB-serial que o ESPZ usa. O DevKit V1 tem o CP2102 (Silicon Labs, 0x10C4 = 4292). -->
+<resources>
+    <!-- CP210x (Silicon Labs) -->
+    <usb-device vendor-id="4292" />
+    <!-- CH340/CH341 (WCH), caso a placa use esse conversor -->
+    <usb-device vendor-id="6790" />
+    <!-- FTDI -->
+    <usb-device vendor-id="1027" />
+</resources>
