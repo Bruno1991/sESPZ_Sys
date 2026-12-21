@@ -639,7 +639,11 @@ function buscarRedes() {
   drawRedes();
   chamar('sistema', 'redes').catch((err) => { state.redes = null; drawRedes(); showError(err); });
 }
-conexao.ouvir('sistema', 'redes', ({ redes }) => { state.redes = redes || []; drawRedes(); });
+conexao.ouvir('sistema', 'redes', ({ redes, erro }) => {
+  state.redes = redes || [];
+  if (erro) balloon(erro, 'error');
+  drawRedes();
+});
 conexao.ouvir('sistema', 'wifi', ({ ok, ip }) => balloon(ok ? `Wi-Fi conectado: http://${ip}` : 'Não conectou. Confira a senha e se a rede é de 2,4 GHz.', ok ? 'ok' : 'error', 9000));
 
 function drawRedes() {

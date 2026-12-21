@@ -87,6 +87,14 @@ async def main():
         r = await c.chamar("pino", "modo", 36, "pullup"); conf("pullup no 36 recusado", r and not r["ok"], r)
         r = await c.chamar("pino", "pwm", 2, 1000, 30); conf("pino.pwm 2", r and r["ok"], r)
         r = await c.chamar("pino", "escrever", 2, 0); conf("escrever depois do pwm", r and r["ok"], r)
+        # canais LEDC em par dividem o timer: cada pino ganha um timer só dele, então no máximo 4 com PWM
+        for p in (4, 13, 14, 17):
+            r = await c.chamar("pino", "pwm", p, 1000 + p, 10); conf(f"pino.pwm {p}", r and r["ok"], r)
+        r = await c.chamar("pino", "pwm", 32, 500, 10); conf("quinto PWM recusado", r and not r["ok"], r)
+        for p in (4, 13, 14, 17):
+            await c.chamar("pino", "modo", p, "entrada")
+        r = await c.chamar("pino", "pwm", 32, 500, 10); conf("PWM volta a ter vaga depois de soltar", r and r["ok"], r)
+        await c.chamar("pino", "modo", 32, "entrada")
         r = await c.chamar("xyz", "a"); conf("módulo inexistente", r and not r["ok"] and "xyz" in r["erro"], r)
         r = await c.chamar("pino", "voar", 2); conf("função inexistente", r and not r["ok"], r)
 
@@ -103,6 +111,8 @@ async def main():
         r = await c.chamar("ir", "enviar", 38000, 33, [500] * 1025); conf("1025 tempos recusado", r and not r["ok"], r)
         r = await c.chamar("ir", "enviar", 5, 33, [500]); conf("portadora 5 Hz recusada", r and not r["ok"], r)
         r = await c.chamar("ir", "enviar", 0, 33, [100000, 100]); conf("sem portadora aceito", r and r["ok"], r)
+        r = await c.chamar("ir", "enviar", 38000, 33, [1000000] * 1000); conf("sinal de 1000 s recusado antes de alocar", r and not r["ok"] and "3 s" in r["erro"], r)
+        r = await c.chamar("sistema", "info"); conf("memória intacta depois do sinal longo", r and r["valor"]["memoria"] > 50000, r)
 
         r = await c.chamar("pet", "ver"); conf("pet.ver", r and r["ok"] and r["valor"]["nome"], r)
         xp = r["valor"]["xp"]
@@ -134,6 +144,11 @@ async def main():
             await c.chamar("pino", "escrever", 2, 1)
             l = await ler(extras[0], lambda m: m.get("t") == "log", 3)
             conf("log chega para as outras sessões", True)
+            # trocar o PIN derruba quem entrou com o antigo
+            r = await c.chamar("sistema", "trocar_pin", PIN, PIN); conf("trocar_pin", r and r["ok"], r)
+            await asyncio.sleep(1.5)
+            conf("as outras sessões caem ao trocar o PIN", all(w.close_code is not None for w in extras))
+            r = await c.chamar("sistema", "info"); conf("quem trocou continua dentro", r and r["ok"], r)
             for w in extras: await w.close()
     await asyncio.sleep(1.5)
     async with websockets.connect(url) as ws:

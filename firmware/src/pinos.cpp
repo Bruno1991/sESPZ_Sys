@@ -9,7 +9,8 @@ static const int ADC1[] = {32, 33, 36, 39};  // o ADC2 não lê com o Wi-Fi liga
 static uint64_t usados = 0;
 static int8_t canalPwm[40];  // canal LEDC de cada pino, -1 sem PWM
 static const bool canaisZerados = (memset(canalPwm, -1, sizeof canalPwm), true);
-static uint8_t canaisUsados = 0;  // bits dos 8 canais LEDC
+// Canais LEDC 2k e 2k+1 dividem o timer (mesma frequência): cada pino usa só canal par, um timer só dele.
+static uint8_t canaisUsados = 0;  // bits dos canais 0, 2, 4, 6
 
 template <size_t N>
 static bool em(const int (&lista)[N], int p) {
@@ -79,8 +80,8 @@ bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro) {
     if (freq < 1 || freq > 40000) return erro = "Frequência de 1 a 40000 Hz", false;
     if (canalPwm[n] < 0) {
       int c = 0;
-      while (c < 8 && (canaisUsados & (1 << c))) c++;
-      if (c == 8) return erro = "Os 8 canais de PWM estão em uso", false;
+      while (c < 8 && (canaisUsados & (1 << c))) c += 2;
+      if (c >= 8) return erro = "Já há 4 pinos com PWM (o máximo)", false;
       canaisUsados |= 1 << c;
       canalPwm[n] = c;
       ledcSetup(c, freq, 8);

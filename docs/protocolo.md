@@ -14,7 +14,8 @@ transporte.
 **Pedaços no Bluetooth**: cada pacote BLE começa com 1 byte de controle; o resto é um pedaço do texto UTF-8 da
 mensagem. Bit 0 do controle = 1: "continua no próximo pacote"; = 0: "último pedaço" (a mensagem está completa). O
 tamanho do pedaço é `MTU − 3 − 1`; o app pede MTU 247. Mensagem máxima: 8192 bytes (nos dois transportes). Pacotes de uma mensagem chegam em
-ordem e não se misturam com os de outra (um remetente manda uma mensagem por vez).
+ordem e não se misturam com os de outra (um remetente manda uma mensagem por vez). Se o aparelho não consegue
+terminar uma mensagem, manda um pacote vazio com o bit 0 em 0: o app descarta o que juntou (vira JSON inválido).
 
 ## Entrada
 
@@ -30,6 +31,15 @@ Toda conexão começa com a entrada. Antes dela, só `entrar` e `criar_pin` são
 → {"t":"criar_pin","pin":"123456"}              só vale enquanto o aparelho não tem PIN
 ← {"t":"entrou","ok":true}
 ```
+
+Regras da entrada:
+- PIN vazio ou fora do formato é recusado com `pin` sem contar como tentativa: o app sem PIN guardado manda
+  `"pin":""` só para saber se o aparelho já tem dono.
+- Quem conecta e não entra em **60 s** é desconectado. A vaga do Bluetooth é só dele; com a rede cheia, sai a
+  conexão que está há mais tempo sem entrar.
+- Trocar ou apagar o PIN derruba todas as outras sessões.
+- No WebSocket, um `Origin` diferente de `http://espz.local` e `http://<ip do aparelho>` é recusado no handshake.
+- Nada é cifrado (nem o Bluetooth nem o `ws://`): use em casa.
 
 O PIN tem 6 números e fica na memória do ESP32. Sem PIN (aparelho novo ou depois de segurar o botão **BOOT** da placa
 por 5 s, que apaga PIN e Wi-Fi), o primeiro que criar vira o dono. Logo depois de entrar, o aparelho manda o `estado` e
@@ -48,7 +58,7 @@ o histórico (`log`).
 | Módulo | Função | Argumentos | Devolve |
 |---|---|---|---|
 | `sistema` | `info` | — | `{versao, ip, rede, rssi, memoria, memoriaMin, ligado, modulos}` |
-| | `redes` | — | nada na hora; depois o evento `sistema/redes` |
+| | `redes` | — | nada na hora; depois o evento `sistema/redes` (erro enquanto uma rede nova está em teste) |
 | | `wifi` | `ssid, senha` | nada na hora; depois o evento `sistema/wifi` |
 | | `esquecer_wifi` | — | `null` |
 | | `trocar_pin` | `atual, novo` | `null` |
@@ -58,7 +68,7 @@ o histórico (`log`).
 | | `escrever` | `n, 0/1` | `null` |
 | | `ler` | `n` | `0` ou `1` |
 | | `analogico` | `n` | milivolts |
-| | `pwm` | `n, freq, 0-255` | `null` |
+| | `pwm` | `n, freq, 0-255` | `null` (no máximo 4 pinos com PWM, um timer cada) |
 | `ir` | `enviar` | `freq, duty, tempos` | `null` (tempos em µs: marca, espaço, marca, …; até 1024) |
 | | `aprender` | `segundos` | `null`; o sinal chega no evento `ir/sinal` |
 | | `parar` | — | `null` |
@@ -66,7 +76,8 @@ o histórico (`log`).
 | | `carinho` | — | o pet atualizado |
 | | `nome` | `novo` | o pet atualizado |
 
-Pinos: só os livres (ver `hardware.md`). Quando a última conexão cai, os pinos mexidos voltam a ser entrada e o
+Pinos: só os livres (ver [hardware.md](hardware.md)). O infravermelho confere o sinal inteiro antes de alocar:
+no máximo 1024 tempos de até 1 s e 3 s no total. Quando a última conexão cai, os pinos mexidos voltam a ser entrada e o
 infravermelho para de ouvir.
 
 ## Eventos (do aparelho para todos os conectados)
@@ -75,6 +86,7 @@ infravermelho para de ouvir.
 ← {"t":"evento","mod":"ir","nome":"sinal","dados":{"tempos":[9000,4500,560,560,...]}}
 ← {"t":"evento","mod":"ir","nome":"fim","dados":{}}                    aprender acabou sem sinal
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[{"ssid":"Casa","rssi":-60,"aberta":false}]}}
+← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[],"erro":"A busca não começou; tente de novo"}}
 ← {"t":"evento","mod":"sistema","nome":"wifi","dados":{"ok":true,"ip":"10.9.21.14"}}
 ← {"t":"evento","mod":"pet","nome":"mudou","dados":{...pet...}}
 ← {"t":"estado", ...como sistema.info..., "pet":{...}, "ble":true, "wifi":true}   ao mudar, ou a cada 5 s

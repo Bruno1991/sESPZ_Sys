@@ -18,7 +18,8 @@ struct Item {
   char *txt;  // só em MENSAGEM; o loop libera
   size_t n;
 };
-static QueueHandle_t fila;
+static QueueHandle_t fila;     // mensagens
+static QueueHandle_t filaCon;  // abriu/fechou: fila à parte, que mensagens não enchem
 // Bytes de mensagens esperando na fila: quem manda rápido demais (ou sem PIN) não esgota a memória.
 static std::atomic<size_t> naFila{0};
 
@@ -35,14 +36,15 @@ void chegou(uint32_t canal, const char *txt, size_t n) {
     free(c);
   }
 }
-// Abrir e fechar nunca se perdem: sem o "fechou", a vaga e os pinos ficariam presos. As tarefas de rede podem esperar.
+// Espera curta: as tarefas de rede e do NimBLE têm watchdog. Se um "fechou" se perder mesmo assim, o loop
+// percebe a conexão sumida sozinho (conferirConexoes).
 void abriu(uint32_t canal) {
   Item it{canal, Tipo::ABRIU, nullptr, 0};
-  xQueueSend(fila, &it, portMAX_DELAY);
+  xQueueSend(filaCon, &it, pdMS_TO_TICKS(200));
 }
 void fechou(uint32_t canal) {
   Item it{canal, Tipo::FECHOU, nullptr, 0};
-  xQueueSend(fila, &it, portMAX_DELAY);
+  xQueueSend(filaCon, &it, pdMS_TO_TICKS(200));
 }
 
 // ---------------------------------------------------------------- PIN
@@ -86,9 +88,12 @@ static void gravarPin(const char *p) {
   prefs.putBool("pinDono", true);
 }
 
+static void derrubarTodos(uint32_t exceto);
+
 void apagarPin() {
   pin[0] = 0;
   prefs.remove("pin");
+  derrubarTodos(0);  // quem entrou com o PIN antigo sai
   registrar("PIN apagado: o próximo a conectar cria um novo");
 }
 
@@ -99,8 +104,11 @@ struct Sessao {
   bool entrou;
   uint32_t desde;  // millis() da conexão: quem não entra em ENTRAR_MS é derrubado
 };
-static Sessao sessoes[MAX_CONEXOES + 2];  // folga para quem ainda não entrou
+// sessoes[0] é sempre do Bluetooth: a rede não consegue tomar a vaga dele. As outras são da rede, com folga para
+// quem ainda não entrou.
+static Sessao sessoes[MAX_CONEXOES + 2];
 static bool mandarEstado = false;
+static uint32_t canalAtual = 0;  // quem fez a chamada em andamento
 
 static Sessao *achar(uint32_t canal) {
   for (Sessao &s : sessoes)
@@ -195,6 +203,47 @@ static void entrou(Sessao &s) {
   estadoMudou();
 }
 
+static void fecharCanal(uint32_t canal) {
+  if (canal == CANAL_BLE) bleFechar();
+  else wsFechar(canal);
+}
+
+static void sair(Sessao &s) {
+  bool estava = s.entrou;
+  uint32_t canal = s.canal;
+  s = {0, false, 0};
+  if (!estava) return;
+  registrar("saiu: %s", canal == CANAL_BLE ? "Bluetooth" : "rede");
+  if (!conectados()) ninguemMais();
+  estadoMudou();
+}
+
+static void derrubarTodos(uint32_t exceto) {
+  for (Sessao &s : sessoes)
+    if (s.canal && s.canal != exceto) {
+      fecharCanal(s.canal);
+      sair(s);
+    }
+}
+
+// Vaga para uma conexão nova. Rede cheia: sai quem está há mais tempo sem entrar.
+static Sessao *vaga(uint32_t canal) {
+  if (canal == CANAL_BLE) {
+    if (sessoes[0].canal) sair(sessoes[0]);
+    return &sessoes[0];
+  }
+  Sessao *velha = nullptr;
+  for (size_t i = 1; i < sizeof sessoes / sizeof sessoes[0]; i++) {
+    Sessao &s = sessoes[i];
+    if (!s.canal) return &s;
+    if (!s.entrou && (!velha || millis() - s.desde > millis() - velha->desde)) velha = &s;
+  }
+  if (!velha) return nullptr;
+  fecharCanal(velha->canal);
+  sair(*velha);
+  return velha;
+}
+
 static void recusar(uint32_t canal, const char *erro) {
   enviar(canal, String("{\"t\":\"entrou\",\"ok\":false,\"erro\":\"") + erro + "\"}");
 }
@@ -205,7 +254,7 @@ static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &err
   if (!strcmp(fn, "info")) {
     infoSistema(valor.to<JsonObject>());
   } else if (!strcmp(fn, "redes")) {
-    buscarRedes();
+    if (!buscarRedes()) return erro = "Espere o teste da rede nova terminar", false;
   } else if (!strcmp(fn, "wifi")) {
     const char *ssid = a[0] | "";
     const char *senha = a[1] | "";
@@ -217,6 +266,7 @@ static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &err
     if (!pinCerto(a[0] | "")) return erro = "PIN atual errado", false;
     if (!pinValido(a[1] | "")) return erro = "O PIN novo precisa de 6 números", false;
     gravarPin(a[1] | "");
+    derrubarTodos(canalAtual);  // os outros entraram com o PIN antigo
     registrar("PIN trocado");
   } else if (!strcmp(fn, "reiniciar")) {
     registrar("reiniciando a pedido do app");
@@ -242,6 +292,7 @@ static void chamar(uint32_t canal, JsonDocument &j) {
   String erro;
   JsonVariant valor = r["valor"].to<JsonVariant>();
   bool ok;
+  canalAtual = canal;
   if (!strcmp(mod, "sistema")) ok = chamarSistema(fn, a, valor, erro);
   else if (!strcmp(mod, "pino")) ok = chamarPino(fn, a, valor, erro);
   else if (!strcmp(mod, "ir")) ok = chamarIr(fn, a, valor, erro);
@@ -285,38 +336,41 @@ static void mensagem(uint32_t canal, const char *txt) {
   }
 }
 
-void cuidarSessoes() {
-  Item it;
-  while (xQueueReceive(fila, &it, 0) == pdTRUE) {
-    Sessao *s = achar(it.canal);
-    if (it.tipo == Tipo::ABRIU) {
-      if (!s) s = achar(0);
-      if (s) *s = {it.canal, false, millis()};
-      else if (it.canal == CANAL_BLE) bleFechar();
-      else wsFechar(it.canal);
-    } else if (it.tipo == Tipo::FECHOU) {
-      if (s) {
-        bool estava = s->entrou;
-        *s = {0, false, 0};
-        if (estava) {
-          registrar("saiu: %s", it.canal == CANAL_BLE ? "Bluetooth" : "rede");
-          if (!conectados()) ninguemMais();
-          estadoMudou();
-        }
-      }
-    } else {
-      naFila -= it.n;
-      mensagem(it.canal, it.txt);
-      free(it.txt);
+// Conexão que não entra segura a vaga (e no Bluetooth, a única conexão): derruba. Conexão que sumiu sem o
+// "fechou" chegar: libera.
+static void conferirConexoes() {
+  static uint32_t quando = 0;
+  if (millis() - quando < 1000) return;
+  quando = millis();
+  for (Sessao &s : sessoes) {
+    if (!s.canal) continue;
+    bool existe = s.canal == CANAL_BLE ? bleConectado() : wsExiste(s.canal);
+    if (!existe) sair(s);
+    else if (!s.entrou && millis() - s.desde >= ENTRAR_MS) {
+      fecharCanal(s.canal);
+      sair(s);
     }
   }
-  // Conexão que não entra segura a vaga (e no Bluetooth, a única conexão): derruba.
-  for (Sessao &s : sessoes) {
-    if (!s.canal || s.entrou || millis() - s.desde < ENTRAR_MS) continue;
-    if (s.canal == CANAL_BLE) bleFechar();
-    else wsFechar(s.canal);
-    s.desde = millis();  // o "fechou" libera a vaga; se não vier, tenta de novo depois
+}
+
+void cuidarSessoes() {
+  Item it;
+  while (xQueueReceive(filaCon, &it, 0) == pdTRUE) {
+    Sessao *s = achar(it.canal);
+    if (it.tipo == Tipo::ABRIU) {
+      if (!s) s = vaga(it.canal);
+      if (s) *s = {it.canal, false, millis()};
+      else fecharCanal(it.canal);  // rede cheia de sessões que já entraram
+    } else if (s) {
+      sair(*s);
+    }
   }
+  while (xQueueReceive(fila, &it, 0) == pdTRUE) {
+    naFila -= it.n;
+    mensagem(it.canal, it.txt);
+    free(it.txt);
+  }
+  conferirConexoes();
   static uint32_t quando = 0;
   if (mandarEstado || millis() - quando >= ESTADO_MS) {
     mandarEstado = false;
@@ -338,6 +392,7 @@ void enviarLogSessoes(const char *linha) {
 
 void iniciarSessoes() {
   fila = xQueueCreate(24, sizeof(Item));
+  filaCon = xQueueCreate(32, sizeof(Item));
   prefs.begin("espz");
   // Até a 0.1.x o PIN era sorteado pelo aparelho; agora quem cria é o dono.
   if (!prefs.getBool("pinDono", false)) prefs.remove("pin");

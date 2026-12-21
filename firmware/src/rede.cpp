@@ -56,14 +56,22 @@ void esquecerRede() {
   estadoMudou();
 }
 
-void buscarRedes() {
-  if (buscando) return;
-  if (tentando) {  // a busca não funciona no meio de uma tentativa
+bool buscarRedes() {
+  if (testandoNova) return false;  // interromper o teste deixaria a rede nova sem resultado
+  if (buscando) return true;
+  if (tentando) {  // a busca não funciona no meio de uma tentativa de reconexão
     WiFi.disconnect();
     tentando = false;
   }
   buscando = WiFi.scanNetworks(true) == WIFI_SCAN_RUNNING;
-  if (!buscando) WiFi.scanDelete();
+  if (!buscando) {  // não começou: responde já, senão o app fica esperando
+    WiFi.scanDelete();
+    JsonDocument j;
+    j["redes"].to<JsonArray>();
+    j["erro"] = "A busca não começou; tente de novo";
+    evento("sistema", "redes", j);
+  }
+  return true;
 }
 
 static void cuidarBusca() {
@@ -171,6 +179,7 @@ static void eventoWs(AsyncWebSocket *, AsyncWebSocketClient *cli, AwsEventType t
 // Busca e envio sob a trava da biblioteca: o cliente pode sumir na tarefa async_tcp a qualquer momento.
 void wsEnviar(uint32_t id, const String &s) { ws.text(id, s); }
 void wsFechar(uint32_t id) { ws.close(id); }
+bool wsExiste(uint32_t id) { return ws.hasClient(id); }
 
 // ---------------------------------------------------------------- página embutida
 
@@ -180,8 +189,9 @@ static void montarServidor() {
   ws.handleHandshake([](AsyncWebServerRequest *r) {
     const AsyncWebHeader *o = r->getHeader("Origin");
     if (!o) return true;  // app Android e ferramentas não mandam Origin
-    String host = r->host(), origem = o->value();
-    return origem == "http://" + host || origem == "https://" + host;
+    // Lista fixa, não o Host do pedido: com DNS rebinding um site de fora manda Host e Origin dele mesmo.
+    String origem = o->value();
+    return origem == "http://" NOME_REDE ".local" || origem == "http://" + WiFi.localIP().toString();
   });
   servidor.addHandler(&ws);
   for (const ArquivoWeb &a : ARQUIVOS_WEB) {

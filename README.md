@@ -1,115 +1,113 @@
 # ESPZ
 
-Sistema para ESP32 que roda **programinhas guardados no cartão SD**. Cada programa funciona no display do aparelho
-(girando e apertando o encoder) e no navegador do celular ou do PC, pela rede de casa. O painel web tem o mesmo tema
-do Craft Panel (Windows XP).
+O ESPZ transforma um **ESP32 DevKit V1** num aparelho de bolso estilo Flipper Zero, comandado pelo celular. O ESP32
+guarda só o sistema: rede, Bluetooth, pinos, infravermelho e o pet. Os programas ficam no app.
 
-Hardware: ESP32 DevKit V1 + display RepRapDiscount Full Graphic Smart Controller (tela 128×64, encoder, SD e buzzer).
-Módulos que vão chegar (sub-GHz, NFC, RFID 125 kHz, infravermelho e bateria) já têm pinos reservados: veja
-`CLAUDE.md`, seção Pinos.
+- **App Android** (`ESPZ`): conecta por **Bluetooth**, não precisa de Wi-Fi.
+- **Navegador**: na rede de casa, `http://espz.local` abre a mesma página, servida pelo próprio aparelho.
+- **Tema**: o do Craft Panel (Windows XP).
+- **Pet**: um **creeper** que vive no aparelho, como o golfinho do Flipper. Ele ganha experiência quando você usa o
+  ESPZ e fica entediado se ninguém mexe.
 
-## Usar
+Sem display, encoder nem cartão SD: os pinos ficam livres para os módulos. Pinos e ligações estão em
+[docs/hardware.md](docs/hardware.md).
 
-**No aparelho**
-- Girar escolhe, apertar abre, **segurar 1,2 s** volta (ou fecha o programa aberto); uma barra no pé da tela mostra o tempo.
-- Em **Configurações**: Wi-Fi, endereço e PIN (com QR code para o celular), sistema, recarregar programas e reiniciar.
-- Quando um programa pede texto (ou a senha do Wi-Fi): girar troca a letra, apertar insere, apertar e girar move o
-  cursor, segurar 1 s e soltar apaga, **segurar 3 s confirma**. À esquerda do "a" ficam `OK`, `<x`, `Aa` e `esp`.
+## Começar
 
-**No navegador**: `http://espz.local` (ou o IP que aparece no display), com o PIN de 6 números.
-- **Aparelho**: o display ao vivo, com os botões do encoder (no teclado: setas giram, Enter aperta, Esc segura).
-- **Página do programa**: aparece quando o programa aberto tem página própria.
-- **Arquivos**: enviar e apagar arquivos de `/www` e `/apps`. "Enviar programa…" sobe uma pasta inteira.
-- **Console**: o que o aparelho faz e o `print()` dos programas. **Sistema**: rede, memória e mapa de pinos.
+1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.2.0.bin` da Release e use o comando de
+   [Gravar o firmware](#gravar-o-firmware).
+2. **Instalar o app** `espz-0.2.0.apk` no celular (Android 8 ou mais novo).
+3. **Primeira conexão:**
+   - Abra o app com o ESPZ ligado por perto; ele procura sozinho.
+   - O aparelho novo pede para **criar um PIN** de 6 números. Ele é pedido em toda conexão, pelo Bluetooth ou pela rede.
+4. **Rede de casa** (opcional):
+   - Ensine a rede em **Aparelho › Buscar redes**.
+   - Depois o ESPZ também abre no navegador, em `http://espz.local` ou pelo IP mostrado no app.
 
-**Do PC, pelo USB**: `ferramentas/enviar_sd.py --porta COM3` copia a pasta `sd/` para o cartão;
-`ferramentas/wifi.py --porta COM3` ensina a rede de casa (a senha não aparece nem fica em arquivo).
+**Esqueceu o PIN?** Segure o botão **BOOT** da placa por 5 segundos: o PIN e o Wi-Fi são apagados, e o próximo a
+conectar cria um PIN novo.
 
-## Programas que vêm junto
+## O que o app faz
 
-| Programa | O que mostra |
+| Aba | O que tem |
 |---|---|
-| LED da placa | pinos de saída; página web com botões |
-| Cobrinha | jogo no encoder; recorde gravado no cartão |
-| Notas | texto digitado no display ou na página; dados no cartão |
-| Relógio | hora de Rondônia acertada pela internet |
-| Pinos livres | leitura dos pinos para testar módulos novos; página web |
+| **Pet** | O creeper animado, com nível, experiência e humor. "Fazer carinho" e "Mudar nome". |
+| **Infravermelho** | Ver detalhes abaixo. |
+| **Pinos** | Ligar, desligar e piscar o LED da placa. Nos pinos livres: modo (saída, entrada, pull-up/down, PWM), ler o nível e ler a tensão em mV (32, 33, 36 e 39). |
+| **Aparelho** | Informações (firmware, Wi-Fi, memória, bateria), Wi-Fi (buscar, conectar, esquecer), trocar PIN, reiniciar e mapa de pinos. |
+| **Console** | O histórico do aparelho, ao vivo. |
 
-## Escrever um programa
+Na aba **Infravermelho**:
+- **Aprender:** aprende botões de controle remoto.
+  - Reconhece NEC, NECext, Samsung32, RC5, RC5X e Sony (SIRC de 12, 15 e 20 bits).
+  - O que não reconhece fica gravado bruto.
+- **Controle remoto:** monta controles com os botões aprendidos e envia com um toque.
+- **Arquivos `.ir`:** importa e exporta no formato do **Flipper Zero**. As bibliotecas de controles do Flipper servem
+  direto; RC6, Kaseikyo e outros entram no arquivo, mas ainda não são enviados.
 
-Uma pasta em `sd/apps/<id>/` (id com letras minúsculas, números, `-` e `_`):
+Os controles ficam guardados no celular (ou no navegador). Para levar para outro aparelho, exporte o `.ir`.
 
-```
-sd/apps/meuapp/
-  main.lua     obrigatório
-  app.json     { "nome": "Meu app", "descricao": "...", "versao": "1.0" }
-  web.html     opcional: a página do programa (pode ter web.js, web.css...)
-```
+## Gravar o firmware
 
-O `main.lua` define as funções que quiser; o sistema chama cada uma na hora certa:
+Precisa do Python com o `esptool` (`pip install esptool`). Com o ESP32 no USB:
 
-```lua
-function iniciar() end            -- ao abrir
-function quadro() end             -- para desenhar, no ritmo de sistema.fps (padrão 10 por segundo)
-function tecla(ev, n) end         -- ev = "gira" (n = cliques, + para a direita) ou "clique"
-function mensagem(t) end          -- tabela vinda da página do programa
-function parar() end              -- ao fechar
+```bash
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.2.0.bin
 ```
 
-Segurar o botão por 1,2 s fecha o programa: esse gesto é do sistema. Uma chamada não pode passar de 300 ms nem o programa
-de 72 KB de memória; se passar, ou se der erro, ele fecha e a mensagem aparece no display e no Console. Os números
-inteiros têm 32 bits.
+O `.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`). Para compilar a
+partir do código, veja [Desenvolvimento](#desenvolvimento).
 
-| Módulo | Funções |
+Também dá para ensinar o Wi-Fi pelo USB, sem o app: `python ferramentas/wifi.py --porta COM3`. A senha não aparece
+na tela e não fica em arquivo.
+
+## Segurança
+
+- **PIN:** criado pelo dono e pedido em toda conexão. Cinco erros bloqueiam a entrada por 1 minuto, e quem não entra em
+  1 minuto é desconectado. Trocar ou apagar o PIN derruba quem entrou com o antigo.
+- **Rede:** o ESP32 é só **cliente** da rede de casa, nunca ponto de acesso. A página recusa WebSocket aberto por outro site.
+- **Sem criptografia:** o Bluetooth e o WebSocket não são cifrados. Alguém capturando o rádio no momento da conexão
+  poderia ler o PIN. Use em casa; o pareamento BLE com criptografia está nos próximos passos.
+- **Pinos:** o módulo `pino` só mexe nos pinos livres. Quando o último app desconecta, todos voltam a ser entrada, e o
+  infravermelho para de ouvir.
+
+Detalhes da última auditoria: [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md).
+
+## Desenvolvimento
+
+| Pasta | O que é |
 |---|---|
-| `tela` | `limpar()`, `texto(x, y, s)`, `centro(y, s)`, `largura(s)`, `fonte(nome)` (`"pequena"`, `"normal"`, `"grande"`, `"enorme"`, `"numeros"`), `ponto(x, y)`, `linha(x1, y1, x2, y2)`, `caixa(x, y, l, a, cheia)`, `circulo(x, y, r, cheio)`, `cor(c)` (1 acende, 0 apaga, 2 inverte). Tela de 128×64; `y` é o topo do texto. Coordenadas inteiras. |
-| `entrada` | `texto(titulo, inicial, function(txt) end)`: abre o editor; `txt` é `nil` se cancelar. |
-| `web` | `enviar(tabela)`: manda para a página do programa (até 4 KB em JSON). |
-| `dados` | `ler(nome)`, `gravar(nome, texto)`, `apagar(nome)`, `lista()`: arquivos em `/apps/<id>/dados/` (até 16 KB cada). |
-| `pino` | `modo(n, "saida" / "entrada" / "pullup" / "pulldown")`, `escrever(n, 0/1)`, `ler(n)`, `analogico(n)` (mV, só 34, 35, 36, 39), `pwm(n, freq, 0-255)`. Só os pinos livres: saída 2, 4, 5, 12, 15, 16, 17; entrada também 34, 35, 36, 39. Voltam a entrada quando o programa fecha. |
-| `som` | `bip(ms)` |
-| `tempo` | `ms()`, `data()` → `{ano, mes, dia, hora, min, seg, semana}` ou `nil` sem internet |
-| `sistema` | `sair()`, `fps(n)` (1 a 20), `info()` → `{versao, ip, memoria, memoriaPrograma, sd, app}` |
+| `firmware/` | PlatformIO (Arduino 2.x), C++. A página `web/` entra no firmware em gzip na hora de compilar. |
+| `web/` | A página: `app.js` (abas e conexão), `ir.js` (protocolos e `.ir`), `pet.js` (o creeper), tema XP. |
+| `android/` | App Kotlin: WebView com a página e a ponte Bluetooth. Veja [android/README.md](android/README.md). |
+| `docs/` | [protocolo.md](docs/protocolo.md) (o contrato entre aparelho e apps), [hardware.md](docs/hardware.md) e a auditoria. |
+| `testes/` | `ir.test.js` (protocolos de infravermelho, no node) e `protocolo.py` (contra o aparelho). |
+| `ferramentas/` | `embutir_web.py` (página no firmware) e `wifi.py` (Wi-Fi pelo USB). |
 
-Também valem `string`, `table`, `math`, `utf8`, `coroutine` e `print`. Não há `io`, `os`, `require`, `load` nem
-`dofile`.
-
-A página (`web.html`) abre dentro do painel e conversa com o programa por `/ponte.js`:
-
-```html
-<link rel="stylesheet" href="/xp.css"><link rel="stylesheet" href="/programa.css">
-<script src="/ponte.js"></script>
-<script src="web.js"></script>
+```bash
+.venv/Scripts/pio run -d firmware                                  # compilar
+.venv/Scripts/pio run -d firmware -t upload --upload-port COM3     # gravar
+node --test testes/ir.test.js                                      # infravermelho
+ESPZ_PIN=... .venv/Scripts/python testes/protocolo.py <ip>         # protocolo no aparelho (mexe no LED e no IR)
+cd android && ./gradlew testDebugUnitTest assembleRelease          # app (JAVA_HOME=/c/dev/jdk-17.0.2)
 ```
 
-```js
-espz.receber((t) => { /* o que o main.lua mandou com web.enviar */ });
-espz.enviar({ acao: 'ligar' });   // chega em mensagem(t) no main.lua
-```
+## Próximos passos
 
-Antes de mandar para o cartão, rode `testes/apps.lua` no PC (ver `CLAUDE.md`): ele abre cada programa com módulos de
-mentira que conferem os argumentos como o aparelho.
+Módulos com pinos já reservados ([docs/hardware.md](docs/hardware.md)):
 
-## Perto do Flipper Zero?
+| Módulo | Função |
+|---|---|
+| CC1101 | sub-GHz: controles de portão, sensores |
+| PN532 | NFC |
+| RDM6300 | RFID 125 kHz |
+| Bateria | Medida da carga (a leitura já existe no firmware) |
 
-| Recurso | ESPZ hoje | Com os módulos | Flipper Zero |
-|---|---|---|---|
-| Processador | 2 núcleos a 240 MHz, 520 KB de RAM | igual | 64 MHz, 256 KB |
-| Wi-Fi | sim (rede de casa) | igual | só com placa extra |
-| Programas no SD | sim, em Lua, no display e no navegador | igual | sim (`.fap`, em C) |
-| Sub-GHz | não | CC1101: mesmo rádio e mesmas faixas do Flipper | CC1101 |
-| NFC 13,56 MHz | não | PN532: lê e grava bem; emular cartão é limitado | ST25R3916: lê, grava e emula |
-| RFID 125 kHz | não | RDM6300: só lê (gravar e emular pede outro módulo) | lê, grava e emula |
-| Infravermelho | não | LED + receptor: equivalente | sim |
-| Bateria | não | LiPo + carregador TP4056 + divisor no GPIO34 | 2000 mAh |
-| Tamanho | display de impressora 3D | igual | de bolso |
+Também nos próximos passos: o pareamento BLE com criptografia.
 
-Em processamento, memória e rede o ESPZ já passa o Flipper. Com os módulos, chega perto em sub-GHz e infravermelho,
-fica atrás em NFC e RFID (emulação) e no tamanho. Cada módulo vai virar um módulo Lua (`subghz`, `nfc`, `rfid`, `ir`,
-`bateria`) quando chegar e for testado na bancada. Use esses rádios só com aparelhos e cartões seus.
+## Licença e créditos
 
-## Créditos e licenças
+MIT ([LICENSE](LICENSE)). Os decodificadores de infravermelho foram escritos do zero; do Flipper Zero, o ESPZ usa só o
+formato dos arquivos `.ir`. `web/xp.css` e os SVGs dos controles vêm do classic-stylesheets (MIT, aviso no arquivo).
 
 Desenvolvimento: Elias Bruno Silva e Claude Code.
-Lua 5.4.7 (lua.org, MIT, `firmware/lib/lua/LICENSE.txt`); tema XP do classic-stylesheets (MIT, aviso no topo de
-`sd/www/xp.css`); U8g2, ESPAsyncWebServer, AsyncTCP, ArduinoJson e QRCode pelo PlatformIO.

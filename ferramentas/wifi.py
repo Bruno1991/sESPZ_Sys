@@ -1,5 +1,5 @@
 """Ensina ao ESPZ a rede de casa, pelo USB. A senha não aparece na tela nem fica em arquivo.
-Também dá para escolher a rede no próprio display: Configurações > Wi-Fi.
+Também dá para escolher a rede pelo app: aba Aparelho > Buscar redes.
 
   python ferramentas/wifi.py --porta COM3
 """

@@ -134,3 +134,19 @@ Verificações automáticas:
 ## Fora de escopo
 - Senha do Wi-Fi gravada sem criptografia na NVS: exige acesso físico à placa; NVS cifrada pede partição de chaves e eFuse.
 - Duplicações pequenas em `ir.cpp` (`lerCaptura` e o autoteste) e o texto de status do app repetido em JS e Kotlin: assunto do /deep-refactor.
+
+## Revisão de código (/code-review, d697432..210964c)
+
+Nove problemas a mais, todos corrigidos no commit seguinte ao 210964c:
+
+| # | Problema | Correção |
+|---|---|---|
+| R-01 | Buscar redes durante o teste de uma rede nova gravava a rede sem testar | `sistema.redes` recusa enquanto a rede nova está em teste |
+| R-02 | Canais LEDC 2k e 2k+1 dividem o timer: PWM num pino mudava a frequência de outro | só canais pares, até 4 pinos com PWM |
+| R-03 | O `Origin` era comparado com o próprio `Host`, contornável por DNS rebinding | lista fixa: `http://espz.local` e `http://<ip>` |
+| R-04 | Ainda dava para segurar todas as vagas reconectando sem parar | vaga do Bluetooth reservada; com a rede cheia, sai quem está há mais tempo sem entrar |
+| R-05 | Falha no último pacote BLE não zerava o remontador do app | sempre manda o pacote vazio "último"; se nem ele passa, derruba a conexão |
+| R-06 | `ir.enviar` alocava o vetor do RMT antes de conferir os 3 s (até ~60 KB) | confere duração e tamanho antes de alocar |
+| R-07 | Busca de redes que não começava deixava o app em "Buscando…" | evento `sistema/redes` com lista vazia e erro |
+| R-08 | `abriu`/`fechou` esperavam para sempre na fila, dentro de tarefas com watchdog | fila própria com espera de 200 ms, e `conferirConexoes` libera sessões que sumiram |
+| R-09 | Trocar ou apagar o PIN não derrubava quem tinha entrado com o antigo | `derrubarTodos` no `apagarPin` e no `trocar_pin` |

@@ -33,5 +33,5 @@ A tarefa `copiarPagina` copia `../web` para `app/build/generated/assets/pagina/w
 |---|---|
 | `MainActivity.kt` | WebView, permissões, ligar o Bluetooth, escolha de arquivo e gravação em Downloads/ESPZ |
 | `Ble.kt` | procura (último endereço primeiro, depois pelo serviço Nordic UART ou pelo nome `ESPZ`), conexão, MTU 247, fila de escrita |
-| `Pedacos.kt` | divide e remonta as mensagens (1 byte de controle por pacote, até 4096 bytes) |
+| `Pedacos.kt` | divide e remonta as mensagens (1 byte de controle por pacote, até 8192 bytes) |
 | `PonteJs.kt` | o objeto `EspzNativo` da página |

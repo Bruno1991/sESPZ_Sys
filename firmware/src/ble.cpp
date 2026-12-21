@@ -82,11 +82,10 @@ void bleEnviar(const String &s) {
     buf[0] = i + n < total ? 1 : 0;
     memcpy(buf + 1, s.c_str() + i, n);
     if (!notificar(buf, n + 1)) {
-      // Desiste da mensagem inteira e manda um pedaço vazio "último": o app descarta o que juntou até aqui.
-      if (buf[0]) {
-        buf[0] = 0;
-        notificar(buf, 1);
-      }
+      // Desiste da mensagem. Um pedaço vazio "último" faz o app descartar o que juntou (a mensagem vira JSON
+      // inválido e é ignorada). Se nem ele passa, derruba a conexão: o app reconecta do zero.
+      buf[0] = 0;
+      if (!notificar(buf, 1) && ligado) servidor->disconnect(conexao);
       return;
     }
     if (total == 0) break;

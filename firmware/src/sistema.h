@@ -34,13 +34,14 @@ void iniciarRede();
 void cuidarRede();
 void testarRede(const String &ssid, const String &senha);
 void esquecerRede();
-void buscarRedes();      // resultado no evento sistema/redes
+bool buscarRedes();      // resultado no evento sistema/redes; false durante o teste de uma rede nova
 bool redeConectada();
 String ipTexto();
 String nomeRede();
 int rssiRede();
 void wsEnviar(uint32_t id, const String &s);
 void wsFechar(uint32_t id);
+bool wsExiste(uint32_t id);
 
 // ---- ble.cpp: Nordic UART
 void iniciarBle();

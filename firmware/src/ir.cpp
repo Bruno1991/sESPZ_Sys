@@ -53,15 +53,21 @@ static bool enviar(Args a, String &erro) {
   if (freq && (freq < 10000 || freq > 500000)) return erro = "Portadora de 10 a 500 kHz (ou 0 sem portadora)", false;
   if (duty < 1 || duty > 90) return erro = "Ciclo de 1 a 90%", false;
   if (!tempos.size() || tempos.size() > IR_MAX_TEMPOS) return erro = "De 1 a " + String(IR_MAX_TEMPOS) + " tempos", false;
+  // Confere tudo antes de alocar: um sinal longo demais não pode tomar a memória.
+  uint32_t totalUs = 0, pedacos = 0;
+  for (JsonVariantConst t : tempos) {
+    long us = t | 0L;
+    if (us <= 0 || us > 1000000) return erro = "Tempo fora de 1 µs a 1 s", false;
+    totalUs += us;
+    pedacos += (us + 32766) / 32767;
+    if (totalUs > 3000000) return erro = "Sinal maior que 3 s", false;
+  }
   // Cada tempo vira um ou mais pedaços de até 32767 µs; dois pedaços por item do RMT.
   std::vector<rmt_item32_t> itens;
-  itens.reserve(tempos.size() / 2 + 8);
-  uint32_t totalUs = 0;
+  itens.reserve((pedacos + 1) / 2);
   bool meio = false;
   for (size_t i = 0; i < tempos.size(); i++) {
     long us = tempos[i] | 0L;
-    if (us <= 0 || us > 1000000) return erro = "Tempo fora de 1 µs a 1 s", false;
-    totalUs += us;
     uint32_t nivel = i % 2 == 0;  // marca, espaço, marca...
     while (us > 0) {
       uint32_t d = us > 32767 ? 32767 : us;
@@ -77,7 +83,6 @@ static bool enviar(Args a, String &erro) {
       meio = !meio;
     }
   }
-  if (totalUs > 3000000) return erro = "Sinal maior que 3 s", false;
   if (meio) {  // fecha o último item com duração 0 (fim)
     itens.back().level1 = 0;
     itens.back().duration1 = 0;
