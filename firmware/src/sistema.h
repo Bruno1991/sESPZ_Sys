@@ -24,6 +24,7 @@ void abriu(uint32_t canal);                               // qualquer tarefa
 void fechou(uint32_t canal);                              // qualquer tarefa
 void cuidarSessoes();
 void evento(const char *mod, const char *nome, JsonVariantConst dados);  // para todos os que entraram
+void eventoCanal(uint32_t canal, const char *mod, const char *nome, JsonVariantConst dados);  // só para um canal
 void estadoMudou();      // manda o estado no próximo loop
 void apagarPin();        // botão BOOT ou serial "resetar"
 bool temPin();
@@ -36,7 +37,7 @@ void cuidarRede();
 void testarRede(const String &ssid, const String &senha);
 void esquecerRede();
 bool buscarRedes();      // resultado no evento sistema/redes; false durante o teste de uma rede nova
-void redePausar(bool p); // enquanto pausada, o Wi-Fi é só da ferramenta (ferramentas.cpp)
+void redePausar(bool p); // enquanto pausada, o Wi-Fi é só da ferramenta (ESPZcrack)
 bool redePausada();
 bool redeConectada();
 String ipTexto();
@@ -48,6 +49,7 @@ bool wsExiste(uint32_t id);
 
 // ---- ble.cpp: Nordic UART
 void iniciarBle();
+void bleCuidar();
 void bleEnviar(const String &s);
 void bleFechar();
 bool bleConectado();
@@ -70,6 +72,15 @@ void cuidarCrack();
 void pararCrack();           // interrompe a varredura/captura
 bool crackOcupado();
 bool crackCapturando();      // captura em andamento (segue mesmo sem ninguém conectado)
-void crackReenviar();        // reentrega o último resultado a quem reconecta
+void crackReenviar(uint32_t canal);  // reentrega o último resultado ao canal que acabou de entrar
 
 int bateriaMv();         // -1 sem bateria
+
+inline void bytesParaHex(const uint8_t *in, size_t nBytes, char *fora) {
+  static constexpr char HEX_DIG[] = "0123456789abcdef";
+  for (size_t i = 0; i < nBytes; i++) {
+    fora[i * 2] = HEX_DIG[in[i] >> 4];
+    fora[i * 2 + 1] = HEX_DIG[in[i] & 0x0F];
+  }
+  fora[nBytes * 2] = 0;
+}

@@ -26,7 +26,9 @@ void enviarHistorico(std::function<void(const char *)> f) {
 }
 
 int bateriaMv() {
-  int mv = analogReadMilliVolts(PINO_BATERIA) * BATERIA_DIVISOR;
+  long soma = 0;
+  for (int i = 0; i < 8; i++) soma += analogReadMilliVolts(PINO_BATERIA);
+  int mv = (int)((soma / 8.0f) * BATERIA_DIVISOR);
   return mv >= BATERIA_MINIMA_MV ? mv : -1;
 }
 
@@ -34,6 +36,7 @@ int bateriaMv() {
 
 static void resetar() {
   apagarPin();
+  pararCrack();
   esquecerRede();
 }
 
@@ -65,10 +68,12 @@ static void executar(const String &linha) {
     enviarHistorico([](const char *l) { Serial.println(l); });
     Serial.println("fim");
   } else if (linha.startsWith("wifi {")) {  // mandado por wifi.py; a senha nunca é repetida na serial
+    if (redePausada()) return (void)Serial.println("rede ocupada (ESPZcrack em uso)");
     JsonDocument j;
     if (deserializeJson(j, linha.substring(5)) || !(j["ssid"] | "")[0]) return (void)Serial.println("wifi invalido");
     testarRede(j["ssid"] | "", j["senha"] | "");
   } else if (linha == "esquecer wifi") {
+    pararCrack();
     esquecerRede();
   } else if (linha == "apagar pin") {
     apagarPin();
@@ -83,17 +88,24 @@ static void executar(const String &linha) {
 
 static void cuidarSerial() {
   static String linha;
+  static bool descartando = false;
   while (Serial.available()) {
     char ch = Serial.read();
     if (ch == '\n' || ch == '\r') {
       // Linha começando com '{' é mensagem do protocolo (servidor do PC / OTG); o resto são comandos de serviço.
-      if (linha.length()) {
+      if (!descartando && linha.length()) {
         if (linha[0] == '{') chegou(CANAL_SERIAL, linha.c_str(), linha.length());
         else executar(linha);
       }
       linha = "";
-    } else if (linha.length() < MAX_MENSAGEM) {
-      linha += ch;
+      descartando = false;
+    } else if (!descartando) {
+      if (linha.length() < MAX_MENSAGEM) {
+        linha += ch;
+      } else {
+        descartando = true;
+        linha = "";
+      }
     }
   }
 }
@@ -123,6 +135,7 @@ void setup() {
 
 void loop() {
   cuidarSessoes();
+  bleCuidar();
   cuidarRede();
   cuidarCrack();
   cuidarBoot();

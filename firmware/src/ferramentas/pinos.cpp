@@ -7,8 +7,7 @@ static const int ADC1[] = {32, 33, 36, 39};  // o ADC2 não lê com o Wi-Fi liga
 
 // Máscara de 64 bits: com 32, 1 << 39 virava o bit 7 e soltar o GPIO7 (flash) travava o chip.
 static uint64_t usados = 0;
-static int8_t canalPwm[40];  // canal LEDC de cada pino, -1 sem PWM
-static const bool canaisZerados = (memset(canalPwm, -1, sizeof canalPwm), true);
+static int8_t canalPwm[40] = {};  // canal LEDC + 1 de cada pino (0 = sem PWM)
 // Canais LEDC 2k e 2k+1 dividem o timer (mesma frequência): cada pino usa só canal par, um timer só dele.
 static uint8_t canaisUsados = 0;  // bits dos canais 0, 2, 4, 6
 
@@ -26,10 +25,11 @@ static bool conferir(int n, bool saida, String &erro) {
 }
 
 static void tirarPwm(int n) {
-  if (canalPwm[n] < 0) return;
+  if (canalPwm[n] <= 0) return;
+  int c = canalPwm[n] - 1;
   ledcDetachPin(n);
-  canaisUsados &= ~(1 << canalPwm[n]);
-  canalPwm[n] = -1;
+  canaisUsados &= ~(1 << c);
+  canalPwm[n] = 0;
 }
 
 static JsonDocument pinosLivres() {
@@ -66,29 +66,32 @@ bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro) {
     if (!conferir(n, true, erro)) return false;
     tirarPwm(n);
     pinMode(n, OUTPUT);
-    digitalWrite(n, (a[1] | 0) ? HIGH : LOW);
+    bool nivel = a[1].is<int>() ? (a[1].as<int>() != 0) : a[1].as<bool>();
+    digitalWrite(n, nivel ? HIGH : LOW);
   } else if (!strcmp(fn, "ler")) {
     if (!conferir(n, false, erro)) return false;
+    tirarPwm(n);
     valor.set(digitalRead(n));
   } else if (!strcmp(fn, "analogico")) {
     if (!em(ADC1, n)) return erro = "Leitura analógica só nos GPIO 32, 33, 36 e 39", false;
+    tirarPwm(n);
     valor.set(analogReadMilliVolts(n));
   } else if (!strcmp(fn, "pwm")) {
     if (!conferir(n, true, erro)) return false;
     int freq = a[1] | 1000, duty = constrain(a[2] | 0, 0, 255);
-    if (freq < 1 || freq > 40000) return erro = "Frequência de 1 a 40000 Hz", false;
-    if (canalPwm[n] < 0) {
+    if (freq < 4 || freq > 40000) return erro = "Frequência de 4 a 40000 Hz", false;
+    if (canalPwm[n] <= 0) {
       int c = 0;
       while (c < 8 && (canaisUsados & (1 << c))) c += 2;
       if (c >= 8) return erro = "Já há 4 pinos com PWM (o máximo)", false;
+      if (ledcSetup(c, freq, 8) == 0) return erro = "Falha ao configurar PWM", false;
       canaisUsados |= 1 << c;
-      canalPwm[n] = c;
-      ledcSetup(c, freq, 8);
+      canalPwm[n] = c + 1;
       ledcAttachPin(n, c);
-    } else {
-      ledcChangeFrequency(canalPwm[n], freq, 8);
+    } else if (ledcChangeFrequency(canalPwm[n] - 1, freq, 8) == 0) {
+      return erro = "Falha ao ajustar frequência PWM", false;
     }
-    ledcWrite(canalPwm[n], duty);
+    ledcWrite(canalPwm[n] - 1, duty);
   } else {
     return erro = String("pino.") + fn + " não existe", false;
   }

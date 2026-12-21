@@ -2,6 +2,8 @@
 // eventos. Tudo aqui roda no loop(); as outras tarefas só põem mensagens na fila.
 #include <Preferences.h>
 #include <WiFi.h>
+#include <esp_system.h>
+#include <mbedtls/sha256.h>
 
 #include <atomic>
 
@@ -47,13 +49,15 @@ void fechou(uint32_t canal) {
   xQueueSend(filaCon, &it, pdMS_TO_TICKS(200));
 }
 
-// ---------------------------------------------------------------- PIN
+// ---------------------------------------------------------------- PIN (hash SHA-256 com salt na NVS)
 
-static char pin[7];  // vazio: aparelho sem dono
+static uint8_t pinSalt[16];
+static uint8_t pinHash[32];
+static bool pinDefinido = false;
 static uint8_t errosPin = 0;
 static uint32_t bloqueadoDesde = 0;
 
-bool temPin() { return pin[0]; }
+bool temPin() { return pinDefinido; }
 
 static bool pinBloqueado() {
   if (errosPin < PIN_ERROS_MAX) return false;
@@ -69,11 +73,40 @@ static bool pinValido(const char *p) {
   return true;
 }
 
+static int hexValor(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static bool hexParaBytes(const char *hex, uint8_t *fora, size_t nBytes) {
+  if (!hex || strlen(hex) != nBytes * 2) return false;
+  for (size_t i = 0; i < nBytes; i++) {
+    int hi = hexValor(hex[i * 2]), lo = hexValor(hex[i * 2 + 1]);
+    if (hi < 0 || lo < 0) return false;
+    fora[i] = (uint8_t)((hi << 4) | lo);
+  }
+  return true;
+}
+
+static void calcularPinHash(const uint8_t *salt, const char *p, uint8_t *foraHash) {
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts_ret(&ctx, 0);
+  mbedtls_sha256_update_ret(&ctx, salt, 16);
+  mbedtls_sha256_update_ret(&ctx, (const uint8_t *)p, 6);
+  mbedtls_sha256_finish_ret(&ctx, foraHash);
+  mbedtls_sha256_free(&ctx);
+}
+
 static bool pinCerto(const char *p) {
-  if (pinBloqueado() || !temPin() || !p) return false;
-  // compara tudo, sem sair no primeiro caractere diferente
-  uint8_t dif = strlen(p) != 6;
-  for (int i = 0; i < 6 && p[i]; i++) dif |= p[i] ^ pin[i];
+  if (pinBloqueado() || !pinDefinido || !pinValido(p)) return false;
+  uint8_t cand[32];
+  calcularPinHash(pinSalt, p, cand);
+  // compara todos os bytes em tempo constante
+  uint8_t dif = 0;
+  for (int i = 0; i < 32; i++) dif |= cand[i] ^ pinHash[i];
   if (!dif) {
     errosPin = 0;
     return true;
@@ -83,16 +116,27 @@ static bool pinCerto(const char *p) {
 }
 
 static void gravarPin(const char *p) {
-  strlcpy(pin, p, sizeof pin);
-  prefs.putString("pin", pin);
+  esp_fill_random(pinSalt, sizeof pinSalt);
+  calcularPinHash(pinSalt, p, pinHash);
+  pinDefinido = true;
+  char saltHex[33], hashHex[65];
+  bytesParaHex(pinSalt, sizeof pinSalt, saltHex);
+  bytesParaHex(pinHash, sizeof pinHash, hashHex);
+  prefs.putString("pinSalt", saltHex);
+  prefs.putString("pinHash", hashHex);
   prefs.putBool("pinDono", true);
+  prefs.remove("pin");
 }
 
 static void derrubarTodos(uint32_t exceto);
 
 void apagarPin() {
-  pin[0] = 0;
+  memset(pinSalt, 0, sizeof pinSalt);
+  memset(pinHash, 0, sizeof pinHash);
+  pinDefinido = false;
   prefs.remove("pin");
+  prefs.remove("pinSalt");
+  prefs.remove("pinHash");
   derrubarTodos(0);  // quem entrou com o PIN antigo sai
   registrar("PIN apagado: o próximo a conectar cria um novo");
 }
@@ -102,7 +146,8 @@ void apagarPin() {
 struct Sessao {
   uint32_t canal;  // 0 = livre
   bool entrou;
-  uint32_t desde;  // millis() da conexão: quem não entra em ENTRAR_MS é derrubado
+  uint32_t desde;          // millis() da conexão: quem não entra em ENTRAR_MS é derrubado
+  uint32_t ultimoContato;  // millis() da última mensagem válida (timeout da serial)
 };
 // sessoes[0] é sempre do Bluetooth e sessoes[1] sempre da USB (serial): a rede não toma essas vagas. As outras são
 // da rede, com folga para quem ainda não entrou.
@@ -141,15 +186,25 @@ static void paraTodos(const String &s) {
     if (x.entrou) enviar(x.canal, s);
 }
 
-void evento(const char *mod, const char *nome, JsonVariantConst dados) {
+static void montarEvento(String &s, const char *mod, const char *nome, JsonVariantConst dados) {
   JsonDocument j;
   j["t"] = "evento";
   j["mod"] = mod;
   j["nome"] = nome;
   j["dados"] = dados;
-  String s;
   serializeJson(j, s);
+}
+
+void evento(const char *mod, const char *nome, JsonVariantConst dados) {
+  String s;
+  montarEvento(s, mod, nome, dados);
   paraTodos(s);
+}
+
+void eventoCanal(uint32_t canal, const char *mod, const char *nome, JsonVariantConst dados) {
+  String s;
+  montarEvento(s, mod, nome, dados);
+  enviar(canal, s);
 }
 
 void estadoMudou() { mandarEstado = true; }
@@ -194,29 +249,39 @@ static void ninguemMais() {
 
 static void entrou(Sessao &s) {
   s.entrou = true;
+  s.ultimoContato = millis();
   enviar(s.canal, "{\"t\":\"entrou\",\"ok\":true}");
-  enviarHistorico([&s](const char *l) {
-    JsonDocument m;
-    m["t"] = "log";
-    m["linha"] = l;
-    enviarJson(s.canal, m);
+  JsonDocument hist;
+  hist["t"] = "historico";
+  JsonArray linhas = hist["linhas"].to<JsonArray>();
+  enviarHistorico([&](const char *l) {
+    linhas.add(l);
+    if (linhas.size() > 1 && measureJson(hist) >= 7500) {
+      linhas.remove(linhas.size() - 1);
+      enviarJson(s.canal, hist);
+      hist.clear();
+      hist["t"] = "historico";
+      linhas = hist["linhas"].to<JsonArray>();
+      linhas.add(l);
+    }
   });
+  if (linhas.size() > 0) enviarJson(s.canal, hist);
   enviarEstado(s.canal);
   registrar("entrou: %s", s.canal == CANAL_BLE ? "Bluetooth" : s.canal == CANAL_SERIAL ? "USB" : "rede");
   estadoMudou();
-  crackReenviar();  // se uma captura terminou enquanto o BLE estava caído, reentrega o resultado
+  crackReenviar(s.canal);  // se uma captura terminou enquanto o BLE estava caído, reentrega o resultado só para este canal
 }
 
 static void fecharCanal(uint32_t canal) {
   if (canal == CANAL_BLE) bleFechar();
-  else if (canal == CANAL_SERIAL) { /* a serial não fecha: o PC manda {"t":"sair"} ao desconectar o navegador */ }
+  else if (canal == CANAL_SERIAL) { /* a serial não fecha: o PC manda {"t":"sair"} ao desconectar ou expira por timeout */ }
   else wsFechar(canal);
 }
 
 static void sair(Sessao &s) {
   bool estava = s.entrou;
   uint32_t canal = s.canal;
-  s = {0, false, 0};
+  s = {0, false, 0, 0};
   if (!estava) return;
   registrar("saiu: %s", canal == CANAL_BLE ? "Bluetooth" : canal == CANAL_SERIAL ? "USB" : "rede");
   if (!conectados()) ninguemMais();
@@ -274,6 +339,7 @@ static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &err
     if (!ssid[0] || strlen(ssid) > 32 || strlen(senha) > 63) return erro = "Nome ou senha inválidos", false;
     testarRede(ssid, senha);
   } else if (!strcmp(fn, "esquecer_wifi")) {
+    if (redePausada()) return erro = "A ferramenta de rede está usando o Wi-Fi", false;
     esquecerRede();
   } else if (!strcmp(fn, "trocar_pin")) {
     if (!pinCerto(a[0] | "")) return erro = "PIN atual errado", false;
@@ -326,12 +392,20 @@ static void mensagem(uint32_t canal, const char *txt) {
   // A serial não tem "abriu": registra a sessão sozinha na primeira mensagem que chega pela USB.
   if (!s && canal == CANAL_SERIAL) {
     s = vaga(CANAL_SERIAL);
-    if (s) *s = {CANAL_SERIAL, false, millis()};
+    if (s) {
+      uint32_t agora = millis();
+      *s = {CANAL_SERIAL, false, agora, agora};
+    }
   }
   if (!s) return;
   JsonDocument j;
   if (deserializeJson(j, txt)) return;
+  s->ultimoContato = millis();
   const char *t = j["t"] | "";
+  if (!strcmp(t, "ping")) {
+    if (s->entrou) enviar(canal, "{\"t\":\"pong\"}");
+    return;
+  }
   // O cliente avisa que saiu (o PC manda ao desconectar o navegador): derruba a sessão em qualquer transporte.
   if (!strcmp(t, "sair")) {
     fecharCanal(canal);
@@ -365,13 +439,19 @@ static void conferirConexoes() {
   static uint32_t quando = 0;
   if (millis() - quando < 1000) return;
   quando = millis();
+  uint32_t agora = millis();
   for (Sessao &s : sessoes) {
     if (!s.canal) continue;
-    // A USB não tem como avisar que caiu: fica viva até o PC mandar {"t":"sair"} e não é derrubada pelo prazo.
-    if (s.canal == CANAL_SERIAL) continue;
+    if (s.canal == CANAL_SERIAL) {
+      if ((!s.entrou && agora - s.desde >= ENTRAR_MS) ||
+          (s.entrou && agora - s.ultimoContato >= SERIAL_TIMEOUT_MS)) {
+        sair(s);
+      }
+      continue;
+    }
     bool existe = s.canal == CANAL_BLE ? bleConectado() : wsExiste(s.canal);
     if (!existe) sair(s);
-    else if (!s.entrou && millis() - s.desde >= ENTRAR_MS) {
+    else if (!s.entrou && agora - s.desde >= ENTRAR_MS) {
       fecharCanal(s.canal);
       sair(s);
     }
@@ -384,8 +464,12 @@ void cuidarSessoes() {
     Sessao *s = achar(it.canal);
     if (it.tipo == Tipo::ABRIU) {
       if (!s) s = vaga(it.canal);
-      if (s) *s = {it.canal, false, millis()};
-      else fecharCanal(it.canal);  // rede cheia de sessões que já entraram
+      if (s) {
+        uint32_t agora = millis();
+        *s = {it.canal, false, agora, agora};
+      } else {
+        fecharCanal(it.canal);  // rede cheia de sessões que já entraram
+      }
     } else if (s) {
       sair(*s);
     }
@@ -420,8 +504,22 @@ void iniciarSessoes() {
   filaCon = xQueueCreate(32, sizeof(Item));
   prefs.begin("espz");
   // Até a 0.1.x o PIN era sorteado pelo aparelho; agora quem cria é o dono.
-  if (!prefs.getBool("pinDono", false)) prefs.remove("pin");
-  String p = prefs.getString("pin", "");
-  if (pinValido(p.c_str())) strlcpy(pin, p.c_str(), sizeof pin);
-  else pin[0] = 0;
+  if (!prefs.getBool("pinDono", false)) {
+    prefs.remove("pin");
+    prefs.remove("pinSalt");
+    prefs.remove("pinHash");
+  }
+  String saltHex = prefs.getString("pinSalt", "");
+  String hashHex = prefs.getString("pinHash", "");
+  if (hexParaBytes(saltHex.c_str(), pinSalt, sizeof pinSalt) &&
+      hexParaBytes(hashHex.c_str(), pinHash, sizeof pinHash)) {
+    pinDefinido = true;
+  } else {
+    String p = prefs.getString("pin", "");
+    if (pinValido(p.c_str())) {
+      gravarPin(p.c_str());
+    } else {
+      pinDefinido = false;
+    }
+  }
 }

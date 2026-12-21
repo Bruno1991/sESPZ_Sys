@@ -16,7 +16,7 @@ static AsyncWebSocket ws("/ws");
 
 static String ssidSalvo, senhaSalva, ssidNovo, senhaNova;
 static bool tentando = false, testandoNova = false, conectado = false, buscando = false;
-static bool pausada = false;  // uma ferramenta (ferramentas.cpp) está usando o Wi-Fi
+static bool pausada = false;  // uma ferramenta (ESPZcrack) está usando o Wi-Fi
 static uint32_t tentativaDesde = 0;
 
 // Enquanto pausada, a rede não encosta no Wi-Fi: quem manda é a ferramenta. Ao voltar, zera o estado e deixa a
@@ -96,6 +96,12 @@ static void cuidarBusca() {
   buscando = false;
   JsonDocument j;
   JsonArray a = j["redes"].to<JsonArray>();
+  if (n < 0) {
+    j["erro"] = "Falha na varredura; tente de novo";
+    WiFi.scanDelete();
+    evento("sistema", "redes", j);
+    return;
+  }
   for (int i = 0; i < n && a.size() < 30; i++) {
     String s = WiFi.SSID(i);
     if (s.isEmpty()) continue;
@@ -112,6 +118,11 @@ static void cuidarBusca() {
 }
 
 void cuidarRede() {
+  static uint32_t ultimaLimpeza = 0;
+  if (millis() - ultimaLimpeza >= 2000) {
+    ultimaLimpeza = millis();
+    ws.cleanupClients();
+  }
   if (pausada) return;  // a ferramenta cuida do Wi-Fi
   if (buscando) cuidarBusca();
   bool on = WiFi.status() == WL_CONNECTED;
@@ -168,7 +179,10 @@ static void eventoWs(AsyncWebSocket *, AsyncWebSocketClient *cli, AwsEventType t
   if (tipo == WS_EVT_CONNECT) {
     abriu(id);
   } else if (tipo == WS_EVT_DISCONNECT) {
-    if (montandoDe == id) montandoDe = 0;
+    if (montandoDe == id) {
+      montandoDe = 0;
+      montando = "";
+    }
     fechou(id);
   } else if (tipo == WS_EVT_DATA) {
     AwsFrameInfo *f = (AwsFrameInfo *)arg;
@@ -194,7 +208,9 @@ static void eventoWs(AsyncWebSocket *, AsyncWebSocketClient *cli, AwsEventType t
 }
 
 // Busca e envio sob a trava da biblioteca: o cliente pode sumir na tarefa async_tcp a qualquer momento.
-void wsEnviar(uint32_t id, const String &s) { ws.text(id, s); }
+void wsEnviar(uint32_t id, const String &s) {
+  if (ws.availableForWrite(id)) ws.text(id, s);
+}
 void wsFechar(uint32_t id) { ws.close(id); }
 bool wsExiste(uint32_t id) { return ws.hasClient(id); }
 

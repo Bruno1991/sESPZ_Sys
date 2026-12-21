@@ -29,6 +29,7 @@
 #define MAX_MENSAGEM 8192  // bytes de uma mensagem JSON, nos dois sentidos
 #define ESTADO_MS 5000     // estado periódico para os conectados
 #define ENTRAR_MS 60000    // prazo para mandar o PIN depois de conectar
+#define SERIAL_TIMEOUT_MS 20000  // timeout de inatividade da sessão USB serial
 #define FILA_MAX_BYTES 16384  // mensagens recebidas esperando o loop()
 
 // ESPZcrack: captura de PMKID/handshake no modo monitor
