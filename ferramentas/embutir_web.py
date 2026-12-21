@@ -15,7 +15,7 @@ def embutir(raiz: Path) -> None:
     linhas = ["#pragma once", "// Gerado por ferramentas/embutir_web.py a partir de web/. Não edite.", "#include <Arduino.h>", "",
               "struct ArquivoWeb {", "  const char *caminho, *tipo;", "  const uint8_t *dados;", "  size_t tamanho;", "};", ""]
     tabela, total = [], 0
-    for i, f in enumerate(sorted(p for p in web.iterdir() if p.suffix in TIPOS)):
+    for i, f in enumerate(sorted(p for p in web.iterdir() if p.is_file() and p.suffix in TIPOS)):
         dados = gzip.compress(f.read_bytes(), compresslevel=9, mtime=0)
         total += len(dados)
         corpo = ",".join(str(b) for b in dados)
@@ -31,6 +31,8 @@ def embutir(raiz: Path) -> None:
 
 try:
     Import("env")  # noqa: F821 (PlatformIO)
-    embutir(Path(env["PROJECT_DIR"]).parent)  # noqa: F821
 except NameError:
-    embutir(Path(__file__).resolve().parent.parent)
+    if __name__ == "__main__":
+        embutir(Path(__file__).resolve().parent.parent)
+else:
+    embutir(Path(env["PROJECT_DIR"]).parent)  # noqa: F821

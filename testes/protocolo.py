@@ -5,7 +5,14 @@
 Num aparelho sem dono, cria o PIN com ESPZ_PIN. Mexe no LED (GPIO2) e varre redes Wi-Fi (ESPZcrack).
 Precisa do pacote websockets (pip install websockets).
 """
-import asyncio, json, os, sys, time, urllib.error, urllib.request
+import asyncio
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
 import websockets
 
 IP = sys.argv[1]
@@ -13,42 +20,60 @@ PIN = os.environ.get("ESPZ_PIN", "")
 if len(PIN) != 6 or not PIN.isdigit():
     sys.exit("Defina ESPZ_PIN com o PIN de 6 números do aparelho (ou o que vai ser criado).")
 ok = falhas = 0
+
+
 def conf(nome, cond, extra=""):
     global ok, falhas
-    if cond: ok += 1; print("ok  ", nome)
-    else: falhas += 1; print("FALHA", nome, extra)
+    if cond:
+        ok += 1
+        print("ok  ", nome)
+    else:
+        falhas += 1
+        print("FALHA", nome, extra)
+
 
 async def ler(ws, cond, t=5):
     fim = time.time() + t
     while time.time() < fim:
-        try: m = json.loads(await asyncio.wait_for(ws.recv(), fim - time.time()))
-        except asyncio.TimeoutError: break
-        if cond(m): return m
+        try:
+            m = json.loads(await asyncio.wait_for(ws.recv(), max(0.01, fim - time.time())))
+        except asyncio.TimeoutError:
+            break
+        if cond(m):
+            return m
     return None
 
+
 class Cli:
-    def __init__(s, ws): s.ws, s.id = ws, 0
-    async def chamar(s, mod, fn, *args, t=5):
-        s.id += 1; i = s.id
-        await s.ws.send(json.dumps({"t": "chamar", "id": i, "mod": mod, "fn": fn, "args": list(args)}))
-        return await ler(s.ws, lambda m: m.get("t") == "resposta" and m.get("id") == i, t)
+    def __init__(self, ws):
+        self.ws, self.id = ws, 0
+
+    async def chamar(self, mod, fn, *args, t=5):
+        self.id += 1
+        i = self.id
+        await self.ws.send(json.dumps({"t": "chamar", "id": i, "mod": mod, "fn": fn, "args": list(args)}))
+        return await ler(self.ws, lambda m: m.get("t") == "resposta" and m.get("id") == i, t)
+
 
 async def main():
     # página embutida
     for c, tipo in [("/", "text/html"), ("/app.js", "javascript"), ("/ferramentas.js", "javascript"), ("/icons.svg", "svg")]:
         r = urllib.request.urlopen(urllib.request.Request(f"http://{IP}{c}", headers={"Accept-Encoding": "gzip"}), timeout=5)
         conf(f"GET {c}", r.status == 200 and tipo in r.headers["Content-Type"] and r.headers.get("Content-Encoding") == "gzip")
-    try: urllib.request.urlopen(f"http://{IP}/api/estado", timeout=5); conf("API antiga removida", False)
-    except urllib.error.HTTPError as e: conf("API antiga removida (404)", e.code == 404)
+    try:
+        urllib.request.urlopen(f"http://{IP}/api/estado", timeout=5)
+        conf("API antiga removida", False)
+    except urllib.error.HTTPError as e:
+        conf("API antiga removida (404)", e.code == 404)
 
     url = f"ws://{IP}/ws"
     # Página de outro site não abre o WebSocket do aparelho
     try:
-        async with websockets.connect(url, origin="http://exemplo.invalido") as w:
+        async with websockets.connect(url, origin="http://exemplo.invalido"):
             conf("origem de fora recusada", False)
-    except Exception:
+    except (OSError, websockets.WebSocketException, asyncio.TimeoutError):
         conf("origem de fora recusada", True)
-    async with websockets.connect(url, origin=f"http://{IP}") as w:
+    async with websockets.connect(url, origin=f"http://{IP}"):
         conf("origem do próprio aparelho aceita", True)
     # Enxurrada antes do PIN: o aparelho descarta e continua de pé
     async with websockets.connect(url) as w:
@@ -121,27 +146,44 @@ async def main():
             await w2.send(json.dumps({"t": "criar_pin", "pin": "123456"}))
             m = await ler(w2, lambda m: m.get("t") == "entrou"); conf("criar_pin com dono recusado", m and not m["ok"], m)
             extras = []
-            for k in range(3):
-                w = await websockets.connect(url); extras.append(w)
-                await w.send(json.dumps({"t": "entrar", "pin": PIN}))
-                m = await ler(w, lambda m: m.get("t") == "entrou"); conf(f"sessão {k+2} entra", m and m["ok"], m)
-            await w2.send(json.dumps({"t": "entrar", "pin": PIN}))
-            m = await ler(w2, lambda m: m.get("t") == "entrou"); conf("quinta sessão recusada (cheio)", m and m.get("erro") == "cheio", m)
-            await c.chamar("pino", "escrever", 2, 1)
-            l = await ler(extras[0], lambda m: m.get("t") == "log", 3)
-            conf("log chega para as outras sessões", True)
-            # trocar o PIN derruba quem entrou com o antigo
-            r = await c.chamar("sistema", "trocar_pin", PIN, PIN); conf("trocar_pin", r and r["ok"], r)
-            await asyncio.sleep(1.5)
-            conf("as outras sessões caem ao trocar o PIN", all(w.close_code is not None for w in extras))
-            r = await c.chamar("sistema", "info"); conf("quem trocou continua dentro", r and r["ok"], r)
-            for w in extras: await w.close()
+            try:
+                for k in range(3):
+                    w = await websockets.connect(url)
+                    extras.append(w)
+                    await w.send(json.dumps({"t": "entrar", "pin": PIN}))
+                    m = await ler(w, lambda m: m.get("t") == "entrou")
+                    conf(f"sessão {k+2} entra", m and m["ok"], m)
+                await w2.send(json.dumps({"t": "entrar", "pin": PIN}))
+                m = await ler(w2, lambda m: m.get("t") == "entrou")
+                conf("quinta sessão recusada (cheio)", m and m.get("erro") == "cheio", m)
+                # drena histórico/logs iniciais de extras[0] antes de acionar novo evento registrar()
+                while await ler(extras[0], lambda m: True, 0.3) is not None:
+                    pass
+                await extras[-1].close()
+                l = await ler(extras[0], lambda m: m.get("t") == "log", 3)
+                conf("log chega para as outras sessões", l is not None, l)
+                w_re = await websockets.connect(url)
+                extras[-1] = w_re
+                await w_re.send(json.dumps({"t": "entrar", "pin": PIN}))
+                await ler(w_re, lambda m: m.get("t") == "entrou")
+                # trocar o PIN derruba quem entrou com o antigo
+                r = await c.chamar("sistema", "trocar_pin", PIN, PIN)
+                conf("trocar_pin", r and r["ok"], r)
+                await asyncio.sleep(1.5)
+                conf("as outras sessões caem ao trocar o PIN", all(w.close_code is not None for w in extras))
+                r = await c.chamar("sistema", "info")
+                conf("quem trocou continua dentro", r and r["ok"], r)
+            finally:
+                for w in extras:
+                    await w.close()
     await asyncio.sleep(1.5)
     async with websockets.connect(url) as ws:
         await ws.send(json.dumps({"t": "entrar", "pin": PIN}))
-        m = await ler(ws, lambda m: m.get("t") == "entrou"); conf("entra de novo depois de todos saírem", m and m["ok"], m)
-        c = Cli(ws)
+        m = await ler(ws, lambda m: m.get("t") == "entrou")
+        conf("entra de novo depois de todos saírem", m and m["ok"], m)
     print(f"\n{ok} ok, {falhas} falhas")
     sys.exit(1 if falhas else 0)
 
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(main())

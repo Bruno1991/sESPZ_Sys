@@ -7,21 +7,22 @@ servidor abre a porta serial do ESP (CP2102, COM3), serve a página web/ e faz a
 navegador. O transporte serial do firmware (CANAL_SERIAL) fala o protocolo inteiro (docs/protocolo.md).
 
 Guarda todo o tráfego e os erros de JavaScript da página num banco SQLite (espz_log.sqlite) para caçar bugs no app.
-Veja os logs em http://localhost:8765/logs.
+Veja os logs em http://127.0.0.1:8765/logs.
 
 Também tem uma ferramenta para testar os .hc22000 do ESPZcrack com hashcat (rockyou.txt + best64.rule) em
-http://localhost:8765/crack — só na própria rede, é estudo autorizado.
+http://127.0.0.1:8765/crack — só na própria rede, é estudo autorizado.
 
 Só stdlib + pyserial (já no .venv do projeto). Uso:
-    .venv/Scripts/python servidor/espz_servidor.py [--porta-com COM3] [--http 8765] [--baud 115200]
+    .venv/Scripts/python servidor/espz_servidor.py [--porta-com COM3] [--host 127.0.0.1] [--http 8765] [--baud 115200]
 """
 import argparse
 import base64
 import glob
 import hashlib
+import html
 import json
 import os
-import socket
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -29,8 +30,10 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 try:
     import serial  # pyserial
@@ -42,6 +45,10 @@ WEB = os.path.normpath(os.path.join(RAIZ, "..", "web"))
 BANCO = os.path.join(RAIZ, "espz_log.sqlite")
 ROCKYOU = os.path.join(RAIZ, "wordlists", "rockyou.txt")
 GUID_WS = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
+MAX_BODY = 262144
+MAX_SERIAL_BUF = 65536
+MAX_EVENTOS = 10000
+HEARTBEAT_INTERVALO = 5.0
 
 MIME = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -49,8 +56,9 @@ MIME = {
     ".png": "image/png", ".ico": "image/x-icon",
 }
 
-# Script injetado só pelo servidor do PC (web/ fica intacto): manda erros de JS do app para o banco.
+# Script injetado só pelo servidor do PC (web/ fica intacto): sinaliza servidor PC e manda erros de JS para o banco.
 LOG_JS = b"""(function(){
+  window.__ESPZ_PC__ = true;
   function manda(tipo, msg){
     try{ fetch('/log', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({tipo: tipo, msg: String(msg).slice(0, 4000)})}); }catch(e){}
@@ -65,11 +73,52 @@ LOG_JS = b"""(function(){
 """
 
 
+def _mascarar_valor(obj):
+    if isinstance(obj, dict):
+        return {
+            k: ("***" if k in ("pin", "senha") else _mascarar_valor(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_mascarar_valor(v) for v in obj]
+    return obj
+
+
+def mascarar_bruto(bruto):
+    """Redige PINs e senhas de payloads JSON ou comandos 'wifi {...}' antes de gravar no SQLite."""
+    txt = str(bruto or "")
+    limpo = txt.lstrip()
+    if limpo.startswith("wifi") and limpo[4:].lstrip().startswith("{"):
+        prefixo, resto = txt.split("{", 1)
+        try:
+            obj = json.loads("{" + resto)
+            if isinstance(obj, (dict, list)):
+                return prefixo + json.dumps(_mascarar_valor(obj), ensure_ascii=False)
+        except Exception:
+            return prefixo + "{***}"
+    try:
+        obj = json.loads(txt)
+    except Exception:
+        return txt
+    if not isinstance(obj, (dict, list)):
+        return txt
+    obj = _mascarar_valor(obj)
+    if isinstance(obj, dict) and obj.get("mod") == "sistema" and isinstance(obj.get("args"), list):
+        fn = obj.get("fn")
+        if fn == "wifi" and len(obj["args"]) >= 2:
+            obj["args"][1] = "***"
+        elif fn == "trocar_pin":
+            obj["args"] = ["***" for _ in obj["args"]]
+    return json.dumps(obj, ensure_ascii=False)
+
+
 # ---------------------------------------------------------------- banco de log
 class Log:
     def __init__(self, caminho):
         self.lock = threading.Lock()
         self.con = sqlite3.connect(caminho, check_same_thread=False)
+        self.con.execute("PRAGMA journal_mode=WAL;")
+        self.con.execute("PRAGMA synchronous=NORMAL;")
         self.con.execute(
             "CREATE TABLE IF NOT EXISTS eventos ("
             "id INTEGER PRIMARY KEY, ts TEXT, origem TEXT, direcao TEXT, tipo TEXT, bruto TEXT)")
@@ -77,16 +126,33 @@ class Log:
 
     def gravar(self, origem, direcao, tipo, bruto):
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        seguro = mascarar_bruto(bruto)
         with self.lock:
+            if not self.con:
+                return
             self.con.execute("INSERT INTO eventos(ts,origem,direcao,tipo,bruto) VALUES(?,?,?,?,?)",
-                             (ts, origem, direcao, tipo, bruto))
+                             (ts, origem, direcao, tipo, seguro))
+            if MAX_EVENTOS > 0:
+                self.con.execute(
+                    "DELETE FROM eventos WHERE id < "
+                    "(SELECT id FROM eventos ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                    (MAX_EVENTOS - 1,),
+                )
             self.con.commit()
 
     def recentes(self, n=300):
         with self.lock:
+            if not self.con:
+                return []
             cur = self.con.execute(
                 "SELECT ts,origem,direcao,tipo,bruto FROM eventos ORDER BY id DESC LIMIT ?", (n,))
             return cur.fetchall()
+
+    def fechar(self):
+        with self.lock:
+            if self.con:
+                self.con.close()
+                self.con = None
 
 
 # ---------------------------------------------------------------- ponte serial <-> navegadores
@@ -95,8 +161,10 @@ class Ponte:
         self.ser = ser
         self.log = log
         self.clientes = set()           # sockets de WebSocket dos navegadores
-        self.lock = threading.Lock()    # protege o conjunto de clientes
+        self.cli_locks = {}             # lock de envio por cliente WS
+        self.lock = threading.Lock()    # protege clientes e cli_locks
         self.serial_lock = threading.Lock()  # uma escrita por vez na serial
+        self._parar_evt = threading.Event()
 
     def para_esp(self, linha):
         """Manda uma linha JSON ao ESP pela serial."""
@@ -107,38 +175,70 @@ class Ponte:
                 self.ser.write((linha + "\n").encode("utf-8"))
             except Exception as e:
                 print("erro escrevendo na serial:", e)
-        tipo = _tipo(linha)
-        self.log.gravar("serial", "web->esp", tipo, linha)
+        self.log.gravar("serial", "web->esp", _tipo(linha), linha)
 
     def entrar(self, cli):
         with self.lock:
             primeiro = not self.clientes
             self.clientes.add(cli)
+            self.cli_locks[cli] = threading.Lock()
         if primeiro:
             self.para_esp('{"t":"sair"}')  # limpa sessão serial pendurada de um PC anterior
 
     def sair(self, cli):
         with self.lock:
+            estava = cli in self.clientes
             self.clientes.discard(cli)
+            self.cli_locks.pop(cli, None)
             vazio = not self.clientes
-        if vazio:
+        if estava and vazio:
             self.para_esp('{"t":"sair"}')  # ninguém mais no PC: libera a sessão serial no ESP
+
+    def lock_de(self, cli):
+        with self.lock:
+            return self.cli_locks.get(cli)
 
     def difundir(self, linha):
         """Manda uma linha do ESP para todos os navegadores."""
         with self.lock:
-            clientes = list(self.clientes)
+            pares = [(cli, self.cli_locks.get(cli)) for cli in self.clientes]
         dados = linha.encode("utf-8")
-        for cli in clientes:
-            ws_enviar(cli, dados)
+        mortos = []
+        for cli, lock in pares:
+            if lock is None or not ws_enviar(cli, dados, lock, opcode=0x1):
+                mortos.append(cli)
+        for cli in mortos:
+            self.sair(cli)
+            try:
+                cli.close()
+            except OSError:
+                pass
+
+    def heartbeat_serial(self):
+        """Envia keepalive periódico na serial enquanto houver navegadores conectados."""
+        while not self._parar_evt.wait(HEARTBEAT_INTERVALO):
+            with self.lock:
+                tem_clientes = bool(self.clientes)
+            if not tem_clientes or not self.ser:
+                continue
+            with self.serial_lock:
+                try:
+                    self.ser.write(b'{"t":"ping"}\n')
+                except Exception as e:
+                    print("erro no heartbeat serial:", e)
+
+    def parar(self):
+        self._parar_evt.set()
 
     def ler_serial(self):
         """Loop da thread que lê a serial do ESP."""
         buf = b""
-        while True:
+        while not self._parar_evt.is_set():
             try:
                 dados = self.ser.read(1024)
             except Exception as e:
+                if self._parar_evt.is_set():
+                    break
                 print("serial caiu:", e)
                 time.sleep(1)
                 continue
@@ -147,15 +247,22 @@ class Ponte:
             buf += dados
             while b"\n" in buf:
                 cru, buf = buf.split(b"\n", 1)
+                if len(cru) > MAX_SERIAL_BUF:
+                    continue
                 linha = cru.decode("utf-8", "replace").strip("\r\n ")
                 if not linha:
                     continue
                 if linha.startswith("{"):   # mensagem do protocolo
-                    self.log.gravar("serial", "esp->web", _tipo(linha), linha)
+                    tipo = _tipo(linha)
+                    if tipo == "pong":
+                        continue
+                    self.log.gravar("serial", "esp->web", tipo, linha)
                     self.difundir(linha)
                 else:                        # log/boot humano do ESP: guarda para diagnóstico
                     self.log.gravar("serial", "esp-debug", "texto", linha)
                     print("esp:", linha)
+            if len(buf) > MAX_SERIAL_BUF:
+                buf = b""
 
 
 def _tipo(linha):
@@ -166,13 +273,10 @@ def _tipo(linha):
 
 
 # ---------------------------------------------------------------- WebSocket (RFC 6455 mínimo)
-_env_lock = threading.Lock()
-
-
-def ws_enviar(sock, dados):
-    """Envia um frame de texto (sem máscara, servidor->cliente)."""
+def ws_enviar(sock, dados, lock, opcode=0x1):
+    """Envia um frame WebSocket (sem máscara, servidor->cliente). Retorna False se o socket falhar."""
     n = len(dados)
-    cab = bytearray([0x81])
+    cab = bytearray([0x80 | (opcode & 0x0F)])
     if n < 126:
         cab.append(n)
     elif n < 65536:
@@ -182,10 +286,11 @@ def ws_enviar(sock, dados):
         cab.append(127)
         cab += struct.pack(">Q", n)
     try:
-        with _env_lock:
+        with lock:
             sock.sendall(bytes(cab) + dados)
+        return True
     except OSError:
-        pass
+        return False
 
 
 def _recv_n(rfile, n):
@@ -230,7 +335,6 @@ def ws_ler_frame(rfile):
 # ---------------------------------------------------------------- hashcat: testar os .hc22000
 def achar_hashcat():
     """hashcat.exe: PATH, C:\\dev\\hashcat*, ou variável HASHCAT."""
-    import shutil
     env = os.environ.get("HASHCAT")
     if env and os.path.isfile(env):
         return env
@@ -250,6 +354,8 @@ class Hashcat:
         self.rockyou = rockyou
         self.rule = rule
         self.lock = threading.Lock()
+        self._op_lock = threading.Lock()
+        self._seq = 0
         self.job = None  # dict do trabalho atual
 
     def disponivel(self):
@@ -263,8 +369,10 @@ class Hashcat:
         return f
 
     def rodar(self, hc_texto):
-        with self.lock:
-            if self.job and self.job["estado"] == "rodando":
+        with self._op_lock:
+            with self.lock:
+                rodando = bool(self.job and self.job["estado"] == "rodando")
+            if rodando:
                 self._parar()
             d = tempfile.mkdtemp(prefix="espzcrack_")
             hcfile = os.path.join(d, "alvo.hc22000")
@@ -275,61 +383,106 @@ class Hashcat:
                    "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
             if self.rule and os.path.isfile(self.rule):
                 cmd[4:4] = ["-r", self.rule]  # insere a regra logo após a wordlist
-            job = {"id": str(int(time.time() * 1000)), "estado": "rodando", "saida": [],
+            self._seq += 1
+            job = {"id": f"{int(time.time() * 1000)}-{self._seq}", "estado": "rodando", "saida": [],
                    "achou": [], "dir": d, "out": out, "ini": time.time(), "proc": None}
-            self.job = job
+            with self.lock:
+                self.job = job
             threading.Thread(target=self._exec, args=(cmd, job), daemon=True).start()
             return job["id"]
 
     def _exec(self, cmd, job):
         flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: sem janela de console
         try:
+            with self.lock:
+                if job["estado"] == "parado":
+                    return
             proc = subprocess.Popen(cmd, cwd=os.path.dirname(self.exe) or None, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, bufsize=1, creationflags=flags)
-            job["proc"] = proc
-            for linha in proc.stdout:
-                linha = linha.rstrip()
-                if linha:
-                    job["saida"].append(linha)
-                    if len(job["saida"]) > 300:
-                        del job["saida"][:-300]
-            proc.wait()
+            with self.lock:
+                cancelado = job["estado"] == "parado"
+                if not cancelado:
+                    job["proc"] = proc
+            if cancelado:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+                return
+            try:
+                if proc.stdout:
+                    for linha in proc.stdout:
+                        linha = linha.rstrip()
+                        if linha:
+                            with self.lock:
+                                job["saida"].append(linha)
+                                if len(job["saida"]) > 300:
+                                    del job["saida"][:-300]
+            finally:
+                if proc.stdout:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
+                proc.wait()
+
+            achou = []
+            try:
+                if os.path.isfile(job["out"]):
+                    with open(job["out"], encoding="utf-8", errors="replace") as f:
+                        for ln in f:
+                            ln = ln.rstrip("\n")
+                            if ln:
+                                achou.append(ln)
+            except Exception:
+                pass
+            with self.lock:
+                job["achou"] = achou
+                if job["estado"] != "parado":
+                    job["estado"] = "achou" if achou else "nao"
         except Exception as e:
-            job["saida"].append("erro ao rodar o hashcat: " + str(e))
-            job["estado"] = "erro"
-            return
-        achou = []
-        try:
-            if os.path.isfile(job["out"]):
-                with open(job["out"], encoding="utf-8", errors="replace") as f:
-                    for ln in f:
-                        ln = ln.rstrip("\n")
-                        if ln:
-                            achou.append(ln)
-        except Exception:
-            pass
-        job["achou"] = achou
-        if job["estado"] != "parado":
-            job["estado"] = "achou" if achou else "nao"
+            with self.lock:
+                job["saida"].append("erro ao rodar o hashcat: " + str(e))
+                if job["estado"] != "parado":
+                    job["estado"] = "erro"
+        finally:
+            shutil.rmtree(job["dir"], ignore_errors=True)
 
     def _parar(self):
-        j = self.job
-        if j and j.get("proc"):
-            try: j["proc"].terminate()
-            except Exception: pass
-        if j:
+        with self.lock:
+            j = self.job
+            if not j:
+                return
             j["estado"] = "parado"
+            proc = j.get("proc")
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            except Exception:
+                pass
 
     def parar(self):
-        with self.lock:
+        with self._op_lock:
             self._parar()
 
     def status(self, jid):
-        j = self.job
-        if not j or j["id"] != jid:
-            return {"estado": "desconhecido"}
-        return {"id": j["id"], "estado": j["estado"], "achou": j["achou"],
-                "saida": j["saida"][-22:], "segundos": int(time.time() - j["ini"])}
+        with self.lock:
+            j = self.job
+            if not j or j["id"] != jid:
+                return {"estado": "desconhecido"}
+            return {"id": j["id"], "estado": j["estado"], "achou": list(j["achou"]),
+                    "saida": list(j["saida"][-22:]), "segundos": int(time.time() - j["ini"])}
 
 
 # ---------------------------------------------------------------- servidor HTTP + WebSocket
@@ -338,9 +491,63 @@ class Handler(BaseHTTPRequestHandler):
     ponte = None
     log = None
     hc = None
+    bind_host = "127.0.0.1"
+    http_porta = None
 
     def log_message(self, *a):
         pass  # silêncio: o tráfego útil vai para o banco
+
+    def _origens_permitidas(self):
+        porta = self.http_porta or self.server.server_port
+        hosts = {"localhost", "127.0.0.1", "[::1]"}
+        if self.bind_host and self.bind_host not in ("0.0.0.0", "::"):
+            h = f"[{self.bind_host}]" if ":" in self.bind_host and not self.bind_host.startswith("[") else self.bind_host
+            hosts.add(h)
+        origens = set()
+        for h in hosts:
+            hl = h.lower()
+            origens.add(f"http://{hl}:{porta}")
+            origens.add(f"https://{hl}:{porta}")
+            if porta == 80:
+                origens.add(f"http://{hl}")
+            if porta == 443:
+                origens.add(f"https://{hl}")
+        return origens
+
+    def _origem_permitida(self, validar_referer=False):
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs == "cross-site":
+            return False
+        origens = self._origens_permitidas()
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            return origin in origens
+        if validar_referer:
+            referer = (self.headers.get("Referer") or "").strip()
+            if referer:
+                try:
+                    p = urllib.parse.urlsplit(referer)
+                except ValueError:
+                    return False
+                return f"{p.scheme.lower()}://{p.netloc.lower()}" in origens
+        return True
+
+    def _ler_corpo(self, max_bytes=MAX_BODY):
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            return b""
+        try:
+            n = int(raw)
+        except ValueError:
+            self.send_error(400)
+            return None
+        if n < 0:
+            self.send_error(400)
+            return None
+        if n > max_bytes:
+            self.send_error(413)
+            return None
+        return self.rfile.read(n) if n else b""
 
     def _enviar(self, corpo, tipo="text/html; charset=utf-8", codigo=200):
         self.send_response(codigo)
@@ -354,7 +561,8 @@ class Handler(BaseHTTPRequestHandler):
                      "application/json; charset=utf-8", codigo)
 
     def do_GET(self):
-        caminho = self.path.split("?", 1)[0]
+        partes = urllib.parse.urlsplit(self.path)
+        caminho = partes.path
         if caminho == "/ws":
             return self._ws()
         if caminho == "/__espz_log.js":
@@ -369,51 +577,61 @@ class Handler(BaseHTTPRequestHandler):
         if caminho == "/crack":
             return self._enviar(self._pagina_crack(), "text/html; charset=utf-8")
         if caminho == "/crack/status":
-            jid = (self.path.split("id=", 1)[1] if "id=" in self.path else "")
+            jid = urllib.parse.parse_qs(partes.query).get("id", [""])[0]
             return self._json(self.hc.status(jid))
         return self._arquivo(caminho)
 
     def do_POST(self):
-        caminho = self.path.split("?", 1)[0]
+        if not self._origem_permitida(validar_referer=True):
+            return self.send_error(403)
+        caminho = urllib.parse.urlsplit(self.path).path
+        if caminho not in ("/log", "/crack/run", "/crack/parar"):
+            return self.send_error(404)
+        corpo = self._ler_corpo()
+        if corpo is None:
+            return
         if caminho == "/log":
-            n = int(self.headers.get("Content-Length") or 0)
-            corpo = self.rfile.read(n) if n else b""
             try:
-                j = json.loads(corpo)
-                self.log.gravar("js", "js-erro", j.get("tipo", "erro"), str(j.get("msg", "")))
+                j = json.loads(corpo) if corpo else {}
+                if isinstance(j, dict):
+                    self.log.gravar("js", "js-erro", str(j.get("tipo", "erro")), str(j.get("msg", "")))
             except Exception:
                 pass
             return self._enviar(b"ok", "text/plain")
         if caminho == "/crack/run":
             if not self.hc.disponivel():
                 return self._json({"erro": "hashcat/rockyou faltando: " + ", ".join(self.hc.faltando())}, 503)
-            n = int(self.headers.get("Content-Length") or 0)
-            corpo = self.rfile.read(n) if n else b""
             try:
-                hc = json.loads(corpo).get("hc", "")
+                j = json.loads(corpo) if corpo else {}
+                hc = j.get("hc", "") if isinstance(j, dict) else ""
             except Exception:
                 hc = ""
             if "WPA*" not in hc:
                 return self._json({"erro": "cole as linhas WPA*01/WPA*02 do .hc22000"}, 400)
             return self._json({"id": self.hc.rodar(hc)})
-        if caminho == "/crack/parar":
-            self.hc.parar()
-            return self._json({"ok": True})
-        self.send_error(404)
+        self.hc.parar()
+        return self._json({"ok": True})
 
     def _arquivo(self, caminho):
-        rel = caminho.lstrip("/") or "index.html"
-        destino = os.path.normpath(os.path.join(WEB, rel))
-        if not destino.startswith(WEB) or not os.path.isfile(destino):
+        web_root = Path(WEB).resolve()
+        rel = urllib.parse.unquote(caminho).lstrip("/") or "index.html"
+        if "\x00" in rel:
             return self.send_error(404)
-        with open(destino, "rb") as f:
-            corpo = f.read()
-        ext = os.path.splitext(destino)[1].lower()
+        try:
+            destino = (web_root / rel).resolve()
+            if not destino.is_relative_to(web_root) or not destino.is_file():
+                return self.send_error(404)
+        except (ValueError, OSError):
+            return self.send_error(404)
+        corpo = destino.read_bytes()
+        ext = destino.suffix.lower()
         if rel == "index.html":  # injeta a captura de erros do PC sem tocar no arquivo do disco
             corpo = corpo.replace(b"</head>", b'<script src="/__espz_log.js"></script></head>', 1)
         self._enviar(corpo, MIME.get(ext, "application/octet-stream"))
 
     def _ws(self):
+        if not self._origem_permitida(validar_referer=True):
+            return self.send_error(403)
         chave = self.headers.get("Sec-WebSocket-Key")
         if not chave:
             return self.send_error(400)
@@ -425,6 +643,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
         sock = self.connection
         self.ponte.entrar(sock)
+        lock = self.ponte.lock_de(sock)
         try:
             while True:
                 frame = ws_ler_frame(self.rfile)
@@ -433,8 +652,9 @@ class Handler(BaseHTTPRequestHandler):
                 opcode, carga = frame
                 if opcode == 0x8:          # close
                     break
-                if opcode == 0x9:          # ping -> pong
-                    ws_enviar(sock, carga)  # (reusa como pong aproximado; o app não usa ping)
+                if opcode == 0x9:          # ping -> pong (0x8A)
+                    if lock is None or not ws_enviar(sock, carga, lock, opcode=0xA):
+                        break
                     continue
                 if opcode == 0x1 and carga:  # texto: repassa ao ESP
                     self.ponte.para_esp(carga.decode("utf-8", "replace"))
@@ -445,25 +665,33 @@ class Handler(BaseHTTPRequestHandler):
 
     def _pagina_logs(self):
         linhas = self.log.recentes(300)
-        html = ["<!doctype html><meta charset=utf-8><title>ESPZ — log</title>",
-                "<style>body{font:13px monospace;background:#111;color:#ddd;margin:0;padding:8px}",
-                "table{border-collapse:collapse;width:100%}td{padding:2px 8px;border-bottom:1px solid #333;vertical-align:top}",
-                ".esp{color:#8f8}.web{color:#8cf}.js{color:#f88}.dbg{color:#999}",
-                "h1{font-size:14px}a{color:#8cf}</style>",
-                "<h1>ESPZ — últimas 300 mensagens · <a href='/logs'>atualizar</a> · <a href='/logs.json'>json</a></h1><table>"]
+        partes = [
+            "<!doctype html><meta charset=utf-8><title>ESPZ — log</title>",
+            "<style>body{font:13px monospace;background:#111;color:#ddd;margin:0;padding:8px}",
+            "table{border-collapse:collapse;width:100%}td{padding:2px 8px;border-bottom:1px solid #333;vertical-align:top}",
+            ".esp{color:#8f8}.web{color:#8cf}.js{color:#f88}.dbg{color:#999}",
+            "h1{font-size:14px}a{color:#8cf}</style>",
+            "<h1>ESPZ — últimas 300 mensagens · <a href='/logs'>atualizar</a> · <a href='/logs.json'>json</a></h1><table>",
+        ]
         for ts, origem, direcao, tipo, bruto in linhas:
-            cls = "js" if origem == "js" else ("esp" if "esp->" in direcao else ("dbg" if "debug" in direcao else "web"))
+            cls = "js" if origem == "js" else ("esp" if "esp->" in str(direcao) else ("dbg" if "debug" in str(direcao) else "web"))
             seta = {"esp->web": "ESP→", "web->esp": "→ESP", "esp-debug": "esp", "js-erro": "JS"}.get(direcao, direcao)
-            bruto = (bruto or "").replace("&", "&amp;").replace("<", "&lt;")
-            html.append(f"<tr><td class=dbg>{ts}</td><td class={cls}>{seta}</td>"
-                        f"<td class={cls}>{tipo}</td><td class={cls}>{bruto[:400]}</td></tr>")
-        html.append("</table>")
-        return "".join(html).encode("utf-8")
+            ts_e = html.escape(str(ts or ""), quote=True)
+            seta_e = html.escape(str(seta or ""), quote=True)
+            tipo_e = html.escape(str(tipo or ""), quote=True)
+            bruto_e = html.escape(str(bruto or "")[:400], quote=True)
+            partes.append(
+                f"<tr><td class=dbg>{ts_e}</td><td class={cls}>{seta_e}</td>"
+                f"<td class={cls}>{tipo_e}</td><td class={cls}>{bruto_e}</td></tr>"
+            )
+        partes.append("</table>")
+        return "".join(partes).encode("utf-8")
 
     def _pagina_crack(self):
+        faltando_txt = ", ".join(html.escape(str(x), quote=True) for x in self.hc.faltando())
         aviso = ("" if self.hc.disponivel()
-                 else "<p class=erro>Falta: " + ", ".join(self.hc.faltando()) + " — veja servidor/README.md.</p>")
-        rock = os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt"
+                 else f"<p class=erro>Falta: {faltando_txt} — veja servidor/README.md.</p>")
+        rock = html.escape(os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt", quote=True)
         pag = r"""<!doctype html><html lang=pt-br><meta charset=utf-8>
 <title>ESPZ — testar .hc22000</title>
 <style>
@@ -485,26 +713,47 @@ __AVISO__
 <pre id=out class=muted>—</pre>
 <script>
 const $=id=>document.getElementById(id); let jid=null, timer=null;
+function msg(pai, cls, texto){
+  const el=document.createElement('p');
+  if(cls) el.className=cls;
+  el.textContent=texto;
+  pai.appendChild(el);
+}
 async function run(){
   const hc=$('hc').value.trim();
   if(!hc){$('est').textContent='cole o hc22000';return;}
-  $('res').innerHTML=''; $('out').textContent='iniciando…';
+  $('res').replaceChildren(); $('out').textContent='iniciando…';
   const r=await fetch('/crack/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hc})});
   const j=await r.json();
-  if(j.erro){$('est').innerHTML='<span class=erro>'+j.erro+'</span>';return;}
+  if(j.erro){
+    $('est').replaceChildren();
+    const sp=document.createElement('span');
+    sp.className='erro'; sp.textContent=j.erro;
+    $('est').appendChild(sp);
+    return;
+  }
   jid=j.id; $('go').disabled=true; $('stop').disabled=false;
+  clearInterval(timer);
   timer=setInterval(poll,2000); poll();
 }
 async function poll(){
   if(!jid)return;
-  const j=await (await fetch('/crack/status?id='+jid)).json();
+  const j=await (await fetch('/crack/status?id='+encodeURIComponent(jid))).json();
   $('est').textContent=j.estado+' · '+(j.segundos||0)+'s';
   if(j.saida)$('out').textContent=j.saida.join('\n');
   if(['achou','nao','erro','parado'].includes(j.estado)){
     clearInterval(timer); $('go').disabled=false; $('stop').disabled=true;
-    if(j.estado==='achou')$('res').innerHTML='<p class=ok>Senha encontrada:</p>'+j.achou.map(s=>'<div class=senha>'+s.replace(/[&<]/g,c=>c=='&'?'&amp;':'&lt;')+'</div>').join('');
-    else if(j.estado==='nao')$('res').innerHTML='<p class=erro>Não achou na rockyou+best64.</p>';
-    else if(j.estado==='parado')$('res').innerHTML='<p class=muted>Parado.</p>';
+    const res=$('res'); res.replaceChildren();
+    if(j.estado==='achou'){
+      msg(res,'ok','Senha encontrada:');
+      (j.achou||[]).forEach(s=>{
+        const d=document.createElement('div');
+        d.className='senha'; d.textContent=s;
+        res.appendChild(d);
+      });
+    }
+    else if(j.estado==='nao') msg(res,'erro','Não achou na rockyou+best64.');
+    else if(j.estado==='parado') msg(res,'muted','Parado.');
   }
 }
 $('go').onclick=run;
@@ -516,6 +765,7 @@ $('stop').onclick=async()=>{await fetch('/crack/parar',{method:'POST'});};
 def main():
     ap = argparse.ArgumentParser(description="Servidor do ESPZ no PC (USB serial).")
     ap.add_argument("--porta-com", default="COM3")
+    ap.add_argument("--host", default="127.0.0.1", help="endereço de escuta HTTP/WS (padrão: 127.0.0.1)")
     ap.add_argument("--http", type=int, default=8765)
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--hashcat", default=None, help="caminho do hashcat.exe (padrão: PATH ou C:\\dev\\hashcat*)")
@@ -541,6 +791,7 @@ def main():
     ponte = Ponte(ser, log)
     if ser:
         threading.Thread(target=ponte.ler_serial, daemon=True).start()
+        threading.Thread(target=ponte.heartbeat_serial, daemon=True).start()
 
     exe = args.hashcat or achar_hashcat()
     rule = args.rule or (os.path.join(os.path.dirname(exe), "rules", "best64.rule") if exe else None)
@@ -549,8 +800,11 @@ def main():
     Handler.ponte = ponte
     Handler.log = log
     Handler.hc = hc
-    srv = ThreadingHTTPServer(("0.0.0.0", args.http), Handler)
-    url = f"http://localhost:{args.http}"
+    Handler.bind_host = args.host
+    Handler.http_porta = args.http
+    srv = ThreadingHTTPServer((args.host, args.http), Handler)
+    host_url = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    url = f"http://{host_url}:{args.http}"
     serial_txt = f"serial {args.porta_com}" if ser else "SEM serial"
     hc_txt = "hashcat ok" if hc.disponivel() else ("falta " + ", ".join(hc.faltando()))
     print(f"ESPZ no PC: {url}  ({serial_txt}, log em {url}/logs, teste de senha em {url}/crack — {hc_txt})")
@@ -560,7 +814,12 @@ def main():
         print("\nencerrando")
     finally:
         srv.shutdown()
-        ser.close()
+        srv.server_close()
+        ponte.parar()
+        hc.parar()
+        if ser:
+            ser.close()
+        log.fechar()
 
 
 if __name__ == "__main__":
