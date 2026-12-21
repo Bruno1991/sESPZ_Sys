@@ -1,6 +1,6 @@
 'use strict';
-// Ferramentas do ESPZ: catálogo por categoria, lista de senhas e o fluxo de cada ferramenta. Tudo mora aqui, no
-// telefone/navegador; o firmware só tem os motores genéricos (ferramentas.*). A primeira categoria é Rede Wi-Fi.
+// Ferramentas do ESPZ: tela e fluxo de cada ferramenta. O catálogo (quais ferramentas existem) vem do firmware
+// (sistema.catalogo); aqui ficam só a UI e os dados do telefone (lista de senhas, arquivos). A lógica roda no ESP.
 //
 // Teste de senha (dicionário): avalia a força da senha de uma rede do próprio dono. O telefone manda a lista de
 // senhas em lotes; o ESP tenta conectar com cada uma e avisa o resultado. É estudo da própria rede.
@@ -8,23 +8,15 @@
 // Usa funções globais do app.js (el, button, chamar, balloon…) só em tempo de execução, então a ordem de
 // carregamento não importa. Expõe o objeto Ferramentas.
 const Ferramentas = (() => {
-  // ---- catálogo: categorias e ferramentas; cada ferramenta aponta um motor do firmware ----
-  const CATEGORIAS = [
-    ['Rede Wi-Fi', 'wifi', [
-      ['wifi_scan', 'Varredura de redes', 'wifi',
-        'Lista as redes por perto com nome, canal, sinal, tipo de segurança e BSSID. Não conecta em nada.'],
-      ['wifi_senha', 'Teste de senha (dicionário)', 'wifi',
-        'Avalia a força da senha de UMA rede sua, tentando uma lista de senhas uma por uma. Estudo da própria rede.'],
-    ]],
-    ['Infravermelho', 'controle', [
-      ['ir', 'Controle remoto', 'controle',
-        'Aprende e envia botões de controle remoto; monta controles e importa/exporta .ir do Flipper.'],
-    ]],
-    ['Pinos / GPIO', 'chip', [
-      ['pinos', 'Pinos e LED da placa', 'chip',
-        'Liga, desliga e pisca o LED; nos pinos livres: saída, entrada, PWM, leitura de nível e de tensão (mV).'],
-    ]],
-  ];
+  // ---- catálogo: vem do firmware (sistema.catalogo), não fica fixo no telefone. Carregado ao abrir a aba. ----
+  let catalogo = null;
+  function carregarCatalogo() {
+    if (catalogo || carregarCatalogo.indo) return;
+    carregarCatalogo.indo = true;
+    chamar('sistema', 'catalogo')
+      .then((c) => { catalogo = (c && c.categorias) || []; carregarCatalogo.indo = false; render(); })
+      .catch(() => { carregarCatalogo.indo = false; });
+  }
 
   // ---- lista de exemplo: senhas comuns (8+ caracteres, mínimo do WPA/WPA2). Serve de demonstração; o forte é
   //      carregar um .txt do telefone. Fonte: senhas mais repetidas em vazamentos públicos. ----
@@ -145,13 +137,18 @@ const Ferramentas = (() => {
   const ativa = (tela) => state.tab === 'ferramentas' && state.ferr && state.ferr.tela === tela;
 
   function drawMenu(panel, f) {
-    for (const [nome, ico, ferrs] of CATEGORIAS) {
-      const grade = el('div', { className: 'ferr-grade' }, ferrs.map(([id, titulo, , desc]) =>
-        el('button', { type: 'button', className: 'ferr-cartao', onclick: () => { f.tela = id; f.alvo = null; render(); } },
-          icon(ico, true), el('div', {}, el('b', {}, titulo), el('span', { className: 'muted' }, desc)))));
-      panel.append(fieldset(nome, grade));
+    if (!catalogo) {
+      carregarCatalogo();
+      panel.append(el('p', { className: 'muted' }, 'Carregando as ferramentas do aparelho…'));
+      return;
     }
-    panel.append(note('info', 'As ferramentas são carregadas do telefone para o ESP na hora: nada fica gravado no aparelho. Use só em redes e aparelhos seus. Tudo aqui é para estudo.'));
+    for (const cat of catalogo) {
+      const grade = el('div', { className: 'ferr-grade' }, (cat.ferramentas || []).map((ferr) =>
+        el('button', { type: 'button', className: 'ferr-cartao', onclick: () => { f.tela = ferr.id; f.alvo = null; render(); } },
+          icon(ferr.icone || cat.icone, true), el('div', {}, el('b', {}, ferr.titulo), el('span', { className: 'muted' }, ferr.descricao)))));
+      panel.append(fieldset(cat.nome, grade));
+    }
+    panel.append(note('info', 'As ferramentas rodam no ESP; o telefone só mostra a tela e guarda os dados. Use só em redes e aparelhos seus. Tudo aqui é para estudo.'));
   }
 
   function drawScan(panel, f) {
@@ -261,5 +258,5 @@ const Ferramentas = (() => {
     desenharTeste(box, t);
   }
 
-  return { CATEGORIAS, EXEMPLO, lerArquivo, init, draw, ativa };
+  return { EXEMPLO, lerArquivo, init, draw, ativa };
 })();

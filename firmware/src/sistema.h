@@ -62,6 +62,9 @@ void cuidarIr();
 void pararIr();
 bool autotesteIr();      // com um fio do GPIO25 ao GPIO35
 
+// Suíte: catálogo das ferramentas (categorias e ferramentas), a fonte da verdade que o app lê por sistema.catalogo.
+void catalogoFerramentas(JsonVariant v);
+
 // Ferramentas: motores genéricos comandados e abastecidos pelo app (nada fica fixo no firmware). Wi-Fi: varredura
 // e teste de senha por dicionário da própria rede do dono.
 void iniciarFerramentas();

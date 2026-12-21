@@ -253,6 +253,8 @@ static void recusar(uint32_t canal, const char *erro) {
 static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &erro) {
   if (!strcmp(fn, "info")) {
     infoSistema(valor.to<JsonObject>());
+  } else if (!strcmp(fn, "catalogo")) {
+    catalogoFerramentas(valor);
   } else if (!strcmp(fn, "redes")) {
     if (redePausada()) return erro = "A ferramenta de rede está usando o Wi-Fi", false;
     if (!buscarRedes()) return erro = "Espere o teste da rede nova terminar", false;

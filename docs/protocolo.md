@@ -58,6 +58,7 @@ o histórico (`log`).
 | Módulo | Função | Argumentos | Devolve |
 |---|---|---|---|
 | `sistema` | `info` | — | `{versao, ip, rede, rssi, memoria, memoriaMin, ligado, modulos}` |
+| | `catalogo` | — | `{categorias:[{nome, icone, ferramentas:[{id, titulo, icone, descricao}]}]}` (o app monta o menu a partir disto) |
 | | `redes` | — | nada na hora; depois o evento `sistema/redes` (erro enquanto uma rede nova está em teste) |
 | | `wifi` | `ssid, senha` | nada na hora; depois o evento `sistema/wifi` |
 | | `esquecer_wifi` | — | `null` |

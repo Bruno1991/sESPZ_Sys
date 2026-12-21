@@ -75,6 +75,8 @@ async def main():
         conf("estado depois de entrar", m and m["versao"] == "0.3.1" and "ferramentas" in m.get("modulos", []) and m["wifi"], m)
 
         r = await c.chamar("sistema", "info"); conf("sistema.info", r and r["ok"] and r["valor"]["versao"] == "0.3.1", r)
+        r = await c.chamar("sistema", "catalogo"); cats = (r or {}).get("valor", {}).get("categorias", [])
+        conf("sistema.catalogo (categorias e ferramentas)", r and r["ok"] and len(cats) >= 3 and cats[0]["ferramentas"][0]["id"] == "wifi_scan", r)
         r = await c.chamar("pino", "livres"); conf("pino.livres", r and r["valor"]["saida"] == [2, 4, 13, 14, 17, 32, 33], r)
         r = await c.chamar("pino", "escrever", 2, 1); conf("pino.escrever 2 1 (LED)", r and r["ok"], r)
         await asyncio.sleep(0.4)
