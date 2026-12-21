@@ -234,31 +234,72 @@ void tecla(Tecla t, int n) {
   }
 }
 
+// Empurrar o eixo quase sempre gira o encoder um pouco: esse giro não pode mudar o item nem cancelar o clique.
+static uint32_t botaoDesde = 0, ignorados = 0;
+
+uint32_t girosIgnorados() { return ignorados; }
+
 void cuidarBotao() {
-  static uint32_t desde = 0;
+  static uint32_t soltouEm = 0, giroEm = 0;
+  static int32_t pendente = 0;  // giro esperando para ver se não era o começo de um aperto
   static bool longo = false, girou = false;
   int32_t g = lerGiro();
+  uint32_t agora = millis();
   if (botaoNoFundo()) {
-    if (!desde) desde = millis() | 1;
-    if (g) {
-      girou = true;
-      tecla(texto.ativo ? Tecla::CURSOR : Tecla::GIRA, g);
+    if (!botaoDesde) {
+      botaoDesde = agora | 1;
+      ignorados += abs(pendente);
+      pendente = 0;
     }
-    uint32_t t = millis() - desde;
+    uint32_t t = agora - botaoDesde;
+    if (g) {
+      if (texto.ativo && t >= GIRO_APERTADO_MS) {
+        girou = true;
+        tecla(Tecla::CURSOR, g);
+      } else {
+        ignorados += abs(g);
+      }
+    }
     if (!longo && !girou && t >= (texto.ativo ? SEGURAR_ENTER_MS : SEGURAR_MS)) {
       longo = true;
       tecla(texto.ativo ? Tecla::ENTER : Tecla::SEGURA);
     }
+    if (t >= BARRA_APOS_MS) mudou = true;  // barra de tempo
   } else {
-    if (desde && !longo && !girou) {
-      bool apaga = texto.ativo && millis() - desde >= SEGURAR_APAGAR_MS;
-      tecla(apaga ? Tecla::APAGA : Tecla::CLIQUE);
+    if (botaoDesde) {
+      if (!longo && !girou) {
+        bool apaga = texto.ativo && agora - botaoDesde >= SEGURAR_APAGAR_MS;
+        tecla(apaga ? Tecla::APAGA : Tecla::CLIQUE);
+      }
+      soltouEm = agora;
+      mudou = true;
     }
-    desde = 0;
+    botaoDesde = 0;
     longo = girou = false;
-    if (g) tecla(Tecla::GIRA, g);
+    if (g) {
+      if (agora - soltouEm < GIRO_APOS_SOLTAR_MS) {
+        ignorados += abs(g);
+      } else {
+        if (!pendente) giroEm = agora;
+        pendente += g;
+      }
+    }
+    if (pendente && agora - giroEm >= GIRO_ESPERA_MS) {
+      tecla(Tecla::GIRA, pendente);
+      pendente = 0;
+    }
   }
-  if (desde && texto.ativo) mudou = true;  // dica e barra de tempo
+}
+
+// Barra no pé da tela enquanto o botão está segurado: mostra quando vai voltar (ou fechar o programa).
+static void barraSegurando() {
+  if (!botaoDesde || texto.ativo) return;
+  uint32_t t = millis() - botaoDesde;
+  if (t < BARRA_APOS_MS) return;
+  int w = min<uint32_t>(128, (t - BARRA_APOS_MS) * 128 / (SEGURAR_MS - BARRA_APOS_MS));
+  tela.setDrawColor(2);
+  tela.drawBox(0, 61, w, 3);
+  tela.setDrawColor(1);
 }
 
 // ---------------------------------------------------------------- desenho
@@ -436,6 +477,7 @@ void desenharSeMudou() {
   bool sobre = texto.ativo || avisoAtual.ativo;
   if (appAberto() && !sobre) {
     if (quadroApp()) {
+      barraSegurando();
       tela.sendBuffer();
       enviarTelaWeb();
     }
@@ -457,6 +499,7 @@ void desenharSeMudou() {
     quebrarTexto(avisoAtual.corpo, 26, 3);
     tela.drawStr(0, 63, "aperte para fechar");
   } else desenharSistema();
+  barraSegurando();
   tela.sendBuffer();
   enviarTelaWeb();
   // O programa espera o padrão dele: fonte normal, posição pelo topo, cor 1.

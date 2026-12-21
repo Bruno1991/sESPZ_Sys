@@ -37,9 +37,10 @@ static void executar(const String &linha) {
   if (serialTotal) return linhaArquivo(linha);
   int e = linha.lastIndexOf(' ');
   if (linha == "estado") {
-    Serial.printf("versao %s | sd %d | wifi %d ip %s | app %s | heap %lu min %lu\n", VERSAO, sdOk, redeConectada(),
-                  ipTexto().c_str(), appAberto() ? appAberto() : "-", (unsigned long)ESP.getFreeHeap(),
-                  (unsigned long)ESP.getMinFreeHeap());
+    Serial.printf("versao %s | sd %d | wifi %d ip %s | app %s | heap %lu min %lu | repiques %lu giros ignorados %lu\n",
+                  VERSAO, sdOk, redeConectada(), ipTexto().c_str(), appAberto() ? appAberto() : "-",
+                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)repiquesBotao(),
+                  (unsigned long)girosIgnorados());
   } else if (linha == "pin") {
     Serial.println(pin);
   } else if (linha == "foto") {  // buffer da tela em hexadecimal (1024 bytes, 16 por linha de pixels)

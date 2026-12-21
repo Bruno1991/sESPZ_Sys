@@ -16,6 +16,7 @@ void iniciarHw();
 void montarSd();
 int32_t lerGiro();          // cliques do encoder desde a última leitura (+ direita)
 bool botaoNoFundo();        // botão do encoder apertado (nível já filtrado)
+uint32_t repiquesBotao();   // diagnóstico: repiques do botão descartados pelo filtro
 void bip(uint16_t ms);
 void cuidarBip();
 void registrar(const char *fmt, ...);  // histórico, serial e console da página. Nunca registre PIN nem senha.
@@ -30,6 +31,7 @@ bool apagarPasta(const String &c);
 enum class Tecla : uint8_t { GIRA, CLIQUE, SEGURA, CURSOR, APAGA, ENTER };
 void tecla(Tecla t, int n = 0);     // do encoder, da página ou da serial
 void cuidarBotao();
+uint32_t girosIgnorados();  // diagnóstico: giros descartados por virem junto com o aperto
 void desenharSeMudou();
 void telaMudou();
 void pedirTexto(const char *titulo, const char *inicial, std::function<void(bool ok, const char *txt)> fim);

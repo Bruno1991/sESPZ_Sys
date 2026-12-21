@@ -70,7 +70,12 @@ Serial sem reiniciar o ESP32: `dtr=False; rts=False`. Reset pelo EN: `rts=True`,
 - `pino` só aceita os GPIO livres (`PINOS_SAIDA`, `PINOS_ENTRADA` em `config.h`); ao fechar, `soltarPinos` volta cada um
   a entrada. **A máscara é de 64 bits e o laço confere a lista**: em 21/12/2026 uma máscara de 32 bits fez `1 << 39`
   virar o bit 7, e soltar o GPIO7 (flash) travou o chip em "invalid header" até um reset pelo EN.
-- Gestos do botão: girar escolhe; apertar confirma; segurar 1 s volta ou fecha o programa (reservado ao sistema). No
+- Botão do encoder: o filtro de 0,8 ms serve para o giro, não para o botão. Com ele, o repique da mola virava um segundo
+  clique (entrava e voltava). O botão espera 20 ms estável. Empurrar o eixo também gira o encoder: giro com o botão
+  apertado é ignorado fora do texto, e giro logo antes do aperto (30 ms) ou depois de soltar (80 ms) é descartado.
+  `estado` na serial mostra `repiques` e `giros ignorados` para diagnosticar.
+- Gestos do botão: girar escolhe; apertar confirma; segurar 1,2 s volta ou fecha o programa (reservado ao sistema, com
+  barra no pé da tela). No
   texto: apertar insere, apertar e girar move o cursor, segurar 1 s e soltar apaga, segurar 3 s confirma. A página e a
   serial mandam os mesmos eventos (`gira <n>`, `clique`, `segura`, `cursor <n>`, `apaga`, `enter`).
 - POST de arquivo precisa de `Content-Type` que não seja formulário (`application/octet-stream`): com

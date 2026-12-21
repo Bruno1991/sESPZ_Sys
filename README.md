@@ -11,7 +11,7 @@ Módulos que vão chegar (sub-GHz, NFC, RFID 125 kHz, infravermelho e bateria) j
 ## Usar
 
 **No aparelho**
-- Girar escolhe, apertar abre, **segurar 1 s** volta (ou fecha o programa aberto).
+- Girar escolhe, apertar abre, **segurar 1,2 s** volta (ou fecha o programa aberto); uma barra no pé da tela mostra o tempo.
 - Em **Configurações**: Wi-Fi, endereço e PIN (com QR code para o celular), sistema, recarregar programas e reiniciar.
 - Quando um programa pede texto (ou a senha do Wi-Fi): girar troca a letra, apertar insere, apertar e girar move o
   cursor, segurar 1 s e soltar apaga, **segurar 3 s confirma**. À esquerda do "a" ficam `OK`, `<x`, `Aa` e `esp`.
@@ -56,7 +56,7 @@ function mensagem(t) end          -- tabela vinda da página do programa
 function parar() end              -- ao fechar
 ```
 
-Segurar o botão por 1 s fecha o programa: esse gesto é do sistema. Uma chamada não pode passar de 300 ms nem o programa
+Segurar o botão por 1,2 s fecha o programa: esse gesto é do sistema. Uma chamada não pode passar de 300 ms nem o programa
 de 72 KB de memória; se passar, ou se der erro, ele fecha e a mensagem aparece no display e no Console. Os números
 inteiros têm 32 bits.
 

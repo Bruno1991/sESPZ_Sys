@@ -8,7 +8,8 @@ U8G2_ST7920_128X64_F_SW_SPI tela(U8G2_R0, TELA_E, TELA_RW, TELA_RS, U8X8_PIN_NON
 volatile bool sdOk = false;
 
 // ---------------------------------------------------------------- encoder (timer de 200 us)
-// Filtro de repique medido no ESPINO: o nível só muda depois de 4 amostras iguais (0,8 ms).
+// Filtro do giro medido no ESPINO: o nível só muda depois de 4 amostras iguais (0,8 ms).
+// O botão precisa de mais: com 0,8 ms o repique da mola virava um segundo clique. Ele espera 20 ms estável.
 // 20 cliques por volta, 4 transições por clique.
 
 static portMUX_TYPE trava = portMUX_INITIALIZER_UNLOCKED;
@@ -16,11 +17,13 @@ static volatile int32_t cliques;
 static volatile bool apertado;
 static const DRAM_ATTR uint8_t POSICAO[4] = {2, 1, 3, 0};  // ciclo 11 -> 01 -> 00 -> 10
 static uint8_t nivelA = 1, nivelB = 1, nivelBt = 1, difA, difB, difBt, posEnc;
+static const uint8_t AMOSTRAS_GIRO = 4, AMOSTRAS_BOTAO = 100;  // de 200 us: 0,8 ms e 20 ms
+static volatile uint32_t repiques;  // mudanças do botão que não duraram 20 ms
 static int8_t sentidoEnc = 1, quartos;
 
-static inline void IRAM_ATTR filtrar(uint8_t bruto, uint8_t &estavel, uint8_t &dif) {
+static inline void IRAM_ATTR filtrar(uint8_t bruto, uint8_t &estavel, uint8_t &dif, uint8_t amostras) {
   if (bruto == estavel) dif = 0;
-  else if (++dif >= 4) {
+  else if (++dif >= amostras) {
     estavel = bruto;
     dif = 0;
   }
@@ -29,9 +32,10 @@ static inline void IRAM_ATTR filtrar(uint8_t bruto, uint8_t &estavel, uint8_t &d
 static void IRAM_ATTR isrEncoder() {
   uint32_t r = REG_READ(GPIO_IN_REG);
   portENTER_CRITICAL_ISR(&trava);
-  filtrar((r >> ENC_A) & 1, nivelA, difA);
-  filtrar((r >> ENC_B) & 1, nivelB, difB);
-  filtrar((r >> ENC_BOTAO) & 1, nivelBt, difBt);
+  filtrar((r >> ENC_A) & 1, nivelA, difA, AMOSTRAS_GIRO);
+  filtrar((r >> ENC_B) & 1, nivelB, difB, AMOSTRAS_GIRO);
+  if (difBt && ((r >> ENC_BOTAO) & 1) == nivelBt) repiques = repiques + 1;
+  filtrar((r >> ENC_BOTAO) & 1, nivelBt, difBt, AMOSTRAS_BOTAO);
   apertado = !nivelBt;
   uint8_t p = POSICAO[nivelA << 1 | nivelB];
   uint8_t passo = (p - posEnc) & 3;
@@ -56,6 +60,7 @@ int32_t lerGiro() {
 }
 
 bool botaoNoFundo() { return apertado; }
+uint32_t repiquesBotao() { return repiques; }
 
 // ---------------------------------------------------------------- buzzer
 
