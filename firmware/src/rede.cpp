@@ -168,20 +168,21 @@ static void eventoWs(AsyncWebSocket *, AsyncWebSocketClient *cli, AwsEventType t
   }
 }
 
-void wsEnviar(uint32_t id, const String &s) {
-  AsyncWebSocketClient *c = ws.client(id);
-  if (c && c->status() == WS_CONNECTED && !c->queueIsFull()) c->text(s);
-}
-
-void wsFechar(uint32_t id) {
-  AsyncWebSocketClient *c = ws.client(id);
-  if (c) c->close();
-}
+// Busca e envio sob a trava da biblioteca: o cliente pode sumir na tarefa async_tcp a qualquer momento.
+void wsEnviar(uint32_t id, const String &s) { ws.text(id, s); }
+void wsFechar(uint32_t id) { ws.close(id); }
 
 // ---------------------------------------------------------------- página embutida
 
 static void montarServidor() {
   ws.onEvent(eventoWs);
+  // Página de outro site no navegador do dono não abre o WebSocket do aparelho.
+  ws.handleHandshake([](AsyncWebServerRequest *r) {
+    const AsyncWebHeader *o = r->getHeader("Origin");
+    if (!o) return true;  // app Android e ferramentas não mandam Origin
+    String host = r->host(), origem = o->value();
+    return origem == "http://" + host || origem == "https://" + host;
+  });
   servidor.addHandler(&ws);
   for (const ArquivoWeb &a : ARQUIVOS_WEB) {
     servidor.on(a.caminho, HTTP_GET, [&a](AsyncWebServerRequest *r) {

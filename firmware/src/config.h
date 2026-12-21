@@ -29,3 +29,5 @@
 #define MAX_CONEXOES 4     // WebSocket + Bluetooth, já com PIN
 #define MAX_MENSAGEM 8192  // bytes de uma mensagem JSON, nos dois sentidos
 #define ESTADO_MS 5000     // estado periódico para os conectados
+#define ENTRAR_MS 60000    // prazo para mandar o PIN depois de conectar
+#define FILA_MAX_BYTES 16384  // mensagens recebidas esperando o loop()

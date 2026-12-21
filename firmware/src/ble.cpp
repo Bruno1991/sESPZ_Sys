@@ -60,6 +60,17 @@ class Escrita : public NimBLECharacteristicCallbacks {
   }
 };
 
+// O NimBLE tem poucos buffers: se a fila de saída encher, espera um pouco (até 200 ms por pacote).
+static bool notificar(const uint8_t *d, size_t n) {
+  for (int tentativa = 0; tentativa < 40 && ligado; tentativa++) {
+    // ble_gattc_notify_custom consome o mbuf mesmo quando falha: cada tentativa monta outro.
+    os_mbuf *om = ble_hs_mbuf_from_flat(d, n);
+    if (om && ble_gattc_notify_custom(conexao, tx->getHandle(), om) == 0) return true;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  return false;
+}
+
 void bleEnviar(const String &s) {
   if (!ligado || !tx) return;
   size_t pedaco = (mtu > 23 ? mtu : 23) - 3 - 1;
@@ -70,14 +81,14 @@ void bleEnviar(const String &s) {
     size_t n = min(pedaco, total - i);
     buf[0] = i + n < total ? 1 : 0;
     memcpy(buf + 1, s.c_str() + i, n);
-    // O NimBLE tem poucos buffers: espera um pouco se a fila de saída encher.
-    // ble_gattc_notify_custom consome o mbuf mesmo quando falha: cada tentativa monta outro.
-    for (int tentativa = 0; tentativa < 40 && ligado; tentativa++) {
-      os_mbuf *om = ble_hs_mbuf_from_flat(buf, n + 1);
-      if (om && ble_gattc_notify_custom(conexao, tx->getHandle(), om) == 0) break;
-      vTaskDelay(pdMS_TO_TICKS(5));
+    if (!notificar(buf, n + 1)) {
+      // Desiste da mensagem inteira e manda um pedaço vazio "último": o app descarta o que juntou até aqui.
+      if (buf[0]) {
+        buf[0] = 0;
+        notificar(buf, 1);
+      }
+      return;
     }
-    if (!ligado) return;
     if (total == 0) break;
   }
 }

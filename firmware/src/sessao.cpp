@@ -3,6 +3,8 @@
 #include <Preferences.h>
 #include <WiFi.h>
 
+#include <atomic>
+
 #include "sistema.h"
 
 static Preferences prefs;
@@ -14,24 +16,34 @@ struct Item {
   uint32_t canal;
   Tipo tipo;
   char *txt;  // só em MENSAGEM; o loop libera
+  size_t n;
 };
 static QueueHandle_t fila;
-
-static void enfileirar(uint32_t canal, Tipo tipo, char *txt) {
-  Item it{canal, tipo, txt};
-  if (xQueueSend(fila, &it, pdMS_TO_TICKS(tipo == Tipo::MENSAGEM ? 0 : 50)) != pdTRUE) free(txt);
-}
+// Bytes de mensagens esperando na fila: quem manda rápido demais (ou sem PIN) não esgota a memória.
+static std::atomic<size_t> naFila{0};
 
 void chegou(uint32_t canal, const char *txt, size_t n) {
-  if (!n || n > MAX_MENSAGEM) return;
+  if (!n || n > MAX_MENSAGEM || naFila + n > FILA_MAX_BYTES) return;
   char *c = (char *)malloc(n + 1);
   if (!c) return;
   memcpy(c, txt, n);
   c[n] = 0;
-  enfileirar(canal, Tipo::MENSAGEM, c);
+  naFila += n;
+  Item it{canal, Tipo::MENSAGEM, c, n};
+  if (xQueueSend(fila, &it, 0) != pdTRUE) {
+    naFila -= n;
+    free(c);
+  }
 }
-void abriu(uint32_t canal) { enfileirar(canal, Tipo::ABRIU, nullptr); }
-void fechou(uint32_t canal) { enfileirar(canal, Tipo::FECHOU, nullptr); }
+// Abrir e fechar nunca se perdem: sem o "fechou", a vaga e os pinos ficariam presos. As tarefas de rede podem esperar.
+void abriu(uint32_t canal) {
+  Item it{canal, Tipo::ABRIU, nullptr, 0};
+  xQueueSend(fila, &it, portMAX_DELAY);
+}
+void fechou(uint32_t canal) {
+  Item it{canal, Tipo::FECHOU, nullptr, 0};
+  xQueueSend(fila, &it, portMAX_DELAY);
+}
 
 // ---------------------------------------------------------------- PIN
 
@@ -85,6 +97,7 @@ void apagarPin() {
 struct Sessao {
   uint32_t canal;  // 0 = livre
   bool entrou;
+  uint32_t desde;  // millis() da conexão: quem não entra em ENTRAR_MS é derrubado
 };
 static Sessao sessoes[MAX_CONEXOES + 2];  // folga para quem ainda não entrou
 static bool mandarEstado = false;
@@ -259,7 +272,8 @@ static void mensagem(uint32_t canal, const char *txt) {
     if (!temPin()) return recusar(canal, "sem_pin");
     if (conectados() >= MAX_CONEXOES) return recusar(canal, "cheio");
     if (pinBloqueado()) return recusar(canal, "bloqueado");
-    if (!(j["pin"] | "")[0]) return recusar(canal, "pin");  // app sem PIN guardado: pergunta, não conta como erro
+    // PIN vazio (app sem PIN guardado) ou fora do formato: recusa sem contar como tentativa
+    if (!pinValido(j["pin"] | "")) return recusar(canal, "pin");
     if (!pinCerto(j["pin"] | "")) return recusar(canal, pinBloqueado() ? "bloqueado" : "pin");
     entrou(*s);
   } else if (!strcmp(t, "criar_pin")) {
@@ -277,13 +291,13 @@ void cuidarSessoes() {
     Sessao *s = achar(it.canal);
     if (it.tipo == Tipo::ABRIU) {
       if (!s) s = achar(0);
-      if (s) *s = {it.canal, false};
+      if (s) *s = {it.canal, false, millis()};
       else if (it.canal == CANAL_BLE) bleFechar();
       else wsFechar(it.canal);
     } else if (it.tipo == Tipo::FECHOU) {
       if (s) {
         bool estava = s->entrou;
-        *s = {0, false};
+        *s = {0, false, 0};
         if (estava) {
           registrar("saiu: %s", it.canal == CANAL_BLE ? "Bluetooth" : "rede");
           if (!conectados()) ninguemMais();
@@ -291,9 +305,17 @@ void cuidarSessoes() {
         }
       }
     } else {
+      naFila -= it.n;
       mensagem(it.canal, it.txt);
       free(it.txt);
     }
+  }
+  // Conexão que não entra segura a vaga (e no Bluetooth, a única conexão): derruba.
+  for (Sessao &s : sessoes) {
+    if (!s.canal || s.entrou || millis() - s.desde < ENTRAR_MS) continue;
+    if (s.canal == CANAL_BLE) bleFechar();
+    else wsFechar(s.canal);
+    s.desde = millis();  // o "fechou" libera a vaga; se não vier, tenta de novo depois
   }
   static uint32_t quando = 0;
   if (mandarEstado || millis() - quando >= ESTADO_MS) {

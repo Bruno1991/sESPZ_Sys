@@ -156,8 +156,10 @@ const conexao = {
   aoAbrir() {
     this.aberta = true;
     const pin = localStorage.getItem('espz-pin');
-    if (pin) this.enviar({ t: 'entrar', pin });
-    else this.enviar({ t: 'entrar', pin: '' });  // sem PIN guardado: a resposta diz se o aparelho já tem dono
+    if (pin) return this.enviar({ t: 'entrar', pin });
+    // Sem PIN guardado, a primeira resposta diz se o aparelho já tem dono. Se a tela do PIN já está aberta
+    // (a conexão caiu e voltou), não apaga o que a pessoa está digitando.
+    if ($('login').hidden || !this.perguntou) { this.perguntou = true; this.enviar({ t: 'entrar', pin: '' }); }
   },
 
   aoFechar() {
@@ -169,10 +171,9 @@ const conexao = {
 };
 const chamar = (...a) => conexao.chamar(...a);
 
-// Navegador: a página vem do próprio ESPZ (ou ?esp=<ip> para testar de outro lugar).
+// Navegador: a página vem do próprio ESPZ e só conversa com ele (o PIN guardado nunca vai para outro endereço).
 function conectarWs() {
-  const alvo = new URLSearchParams(location.search).get('esp') || location.host;
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${alvo}/ws`);
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   conexao.ws = ws;
   ws.onopen = () => conexao.aoAbrir();
   ws.onmessage = (event) => conexao.receber(event.data);
@@ -198,6 +199,8 @@ window.espzNativo = {
     if (s === 'desconectado' || s.startsWith('erro:')) {
       const estava = state.entrou;
       conexao.aoFechar();
+      // Caiu enquanto a pessoa digitava o PIN (o aparelho derruba quem não entra em 1 minuto): reconecta sem sair da tela.
+      if (s === 'desconectado' && !estava && !$('login').hidden) return NATIVO.conectar();
       mostrar('conectar');
       if (estava) balloon('Bluetooth desconectado.', 'error');
     }
