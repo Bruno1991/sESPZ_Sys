@@ -35,3 +35,7 @@
 // ESPZcrack: captura de PMKID/handshake no modo monitor
 #define CRACK_CAPTURA_MAX_S 60  // tempo máximo de uma captura antes de desistir (o BT fica desligado nesse tempo)
 #define CRACK_ESSID_MAX 32      // tamanho máximo do nome da rede
+// Deauth (forçar reassociação na própria rede alvo, para o handshake aparecer sem reconectar à mão)
+#define CRACK_DEAUTH_INTERVALO_MS 2500  // intervalo entre rajadas de deauth durante a captura
+#define CRACK_DEAUTH_RAJADA 4           // quadros por destino em cada rajada
+#define CRACK_DEAUTH_ESTACOES 8         // estações distintas do alvo lembradas para deauth dirigido

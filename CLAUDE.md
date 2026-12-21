@@ -48,8 +48,11 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - Suíte em `firmware/src/ferramentas/`: `espzcrack.cpp` (Rede Wi-Fi: varredura + captura de handshake em modo
     promíscuo), `pinos.cpp`, e `suite.cpp` (o catálogo, fonte da verdade lida por `sistema.catalogo`). `sistema`
     fica em `sessao.cpp`. `build_flags` tem `-Isrc` para os módulos da subpasta acharem `sistema.h`/`config.h`. O
-    ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura passivamente os
-    quadros EAPOL: PMKID do M1 (`WPA*01`, PMKID zerado é ignorado) e handshake completo M1+M2 (`WPA*02`).
+    ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura os quadros EAPOL:
+    PMKID do M1 (`WPA*01`, PMKID zerado é ignorado) e handshake completo M1+M2 (`WPA*02`). Com `deauth` (arg de
+    `capturar`, padrão ligado) o ESP injeta quadros de deauth nas estações do alvo (`ieee80211_raw_frame_sanity_check`
+    desligado + `esp_wifi_80211_tx`) para forçar a reconexão; `deauth:false` é passivo. Código do zero (MIT), sem
+    Marauder/ESP32-Deauther (GPLv3).
 - **Página** (`web/`):
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.

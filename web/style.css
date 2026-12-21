@@ -158,6 +158,8 @@ progress { width: 100%; }
 /* ESPZcrack: progresso, passos e saída hc22000/hashcat */
 .crack-prog { margin: 8px 0; }
 .crack-fase { margin: 4px 0 0; font-size: 12px; }
+.crack-deauth { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0; font-size: 13px; }
+.crack-deauth input { margin-top: 2px; }
 .passos { margin: 8px 0 0 20px; padding: 0; }
 .passos li { margin-bottom: 4px; }
 .hc { background: #fff; border: 1px solid #c9c9b6; padding: 6px; margin: 8px 0; font-family: monospace; font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }

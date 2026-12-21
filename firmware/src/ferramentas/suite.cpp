@@ -25,8 +25,9 @@ void catalogoFerramentas(JsonVariant v) {
 
   JsonArray rede = categoria(cats, "Rede Wi-Fi", "wifi");
   ferramenta(rede, "espzcrack", "ESPZcrack — captura de handshake", "wifi",
-             "Varre as redes, captura o PMKID/handshake de UMA rede sua e exporta o hc22000 para o telefone. A quebra "
-             "é feita no PC/celular (hashcat). Estudo da própria rede.");
+             "Varre as redes, captura o PMKID/handshake de UMA rede sua e exporta o hc22000 para o telefone. Pode "
+             "forçar a reconexão (deauth) para o handshake aparecer sozinho. A quebra é feita no PC/celular "
+             "(hashcat). Estudo da própria rede.");
 
   JsonArray pinos = categoria(cats, "Pinos / GPIO", "chip");
   ferramenta(pinos, "pinos", "Pinos e LED da placa", "chip",

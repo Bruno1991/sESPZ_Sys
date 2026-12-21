@@ -419,7 +419,7 @@ function limparTimerHc() {
   if (hcPollTimer) { clearInterval(hcPollTimer); hcPollTimer = null; }
 }
 
-const crackState = () => (state.crack ||= { redes: null, varrendo: false, alvo: null, captura: null, hc: null });
+const crackState = () => (state.crack ||= { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true });
 const renderCrack = () => { if (Ferramentas.ativa('espzcrack')) drawPanel(); };
 
 function rotuloCaptura(tipo) {
@@ -441,9 +441,10 @@ function iniciarCapturaCrack(alvo) {
   limparTimerHc();
   const f = crackState();
   f.hc = null;
-  f.captura = { alvo, rodando: true, emMonitor: false, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0, resultado: null, btVaiCair: false };
+  const deauth = crackState().deauth !== false;
+  f.captura = { alvo, rodando: true, emMonitor: false, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0, deauth, resultado: null, btVaiCair: false };
   renderCrack();
-  chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal)
+  chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal, deauth)
     .catch((err) => { limparTimersCaptura(); f.captura.rodando = false; renderCrack(); showError(err); });
 }
 
@@ -522,6 +523,7 @@ conexao.ouvir('crack', 'capturando', (d) => {
   if (!c) return;
   c.btVaiCair = true;
   c.segMax = d.segundos || 60;
+  c.deauth = d.deauth !== false;
   limparTimersCaptura();
   monitorTimer = setTimeout(() => {
     monitorTimer = null;
@@ -556,6 +558,8 @@ conexao.ouvir('crack', 'progresso', (d) => {
   c.pacotes = d.pacotes ?? c.pacotes ?? 0;
   c.doAlvo = d.doAlvo ?? c.doAlvo ?? 0;
   c.eapol = d.eapol ?? c.eapol ?? 0;
+  c.deauthEnv = d.deauth ?? c.deauthEnv ?? 0;
+  c.estacoes = d.estacoes ?? c.estacoes ?? 0;
   atualizarCapturaCrack();
 });
 
@@ -612,9 +616,14 @@ function drawCrack(panel) {
   if (f.redes) drawListaCrack(panel, f);
 
   const pode = Boolean(alvo);
+  panel.append(el('label', { className: 'crack-deauth' },
+    el('input', { type: 'checkbox', checked: f.deauth !== false, onchange: (e) => { f.deauth = e.target.checked; } }),
+    ' Forçar reconexão (deauth) na rede alvo — derruba os aparelhos da SUA rede para o handshake aparecer sozinho'));
   panel.append(el('div', { className: 'buttons' },
     button('Capturar PMKID / Handshake', () => iniciarCapturaCrack(alvo), { ico: 'play', cls: 'primary', disabled: !pode })),
-  el('p', { className: 'muted' }, 'Depois de iniciar, CONECTE um aparelho à rede alvo (ou reconecte o seu na banda 2,4 GHz): é a conexão que faz o roteador mandar o handshake com o PMKID.'));
+  el('p', { className: 'muted' }, f.deauth !== false
+    ? 'Com deauth ligado, o próprio ESPZ expulsa os aparelhos da rede alvo e eles reconectam sozinhos — o handshake aparece sem você fazer nada. Deixe um aparelho ligado perto.'
+    : 'Sem deauth (passivo): CONECTE um aparelho à rede alvo (ou reconecte o seu na banda 2,4 GHz) para o roteador mandar o handshake com o PMKID.'));
 }
 
 function drawListaCrack(panel, f) {
@@ -737,10 +746,11 @@ function desenharCaptura(box, c) {
       passosCapturaCrack(segMax),
     );
   } else {
+    const extra = c.deauth !== false ? ` · deauth ${c.deauthEnv ?? 0} (${c.estacoes ?? 0} estações)` : '';
     filhos.push(
       el('div', { className: 'crack-prog' },
         el('progress', { max: segMax, value: Math.min(segs, segMax) }),
-        el('p', { className: 'muted crack-fase' }, `Fase: Captura PMKID / Handshake — ${segs}s / ${segMax}s · ${pkts} pacotes · ${alvoPkts} do alvo · ${eapolPkts} EAPOL`)),
+        el('p', { className: 'muted crack-fase' }, `Fase: Captura PMKID / Handshake — ${segs}s / ${segMax}s · ${pkts} pacotes · ${alvoPkts} do alvo · ${eapolPkts} EAPOL${extra}`)),
       passosCapturaCrack(segMax),
     );
   }
