@@ -55,8 +55,16 @@ Precisa do Python com o `esptool` (`pip install esptool`). Com o ESP32 no USB:
 esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.2.0.bin
 ```
 
-O `.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`). Para compilar a
-partir do código, veja [Desenvolvimento](#desenvolvimento).
+O `espz-firmware-0.2.0.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
+**Ele apaga as configurações guardadas**: Wi-Fi, PIN e o pet voltam do zero. Use na primeira gravação.
+
+Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.2.0.bin`, no endereço `0x10000`:
+
+```bash
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.2.0.bin
+```
+
+Para compilar a partir do código, veja [Desenvolvimento](#desenvolvimento).
 
 Também dá para ensinar o Wi-Fi pelo USB, sem o app: `python ferramentas/wifi.py --porta COM3`. A senha não aparece
 na tela e não fica em arquivo.

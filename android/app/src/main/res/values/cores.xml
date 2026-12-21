@@ -2,5 +2,6 @@
 <resources>
     <!-- azul da barra de título do tema XP (o mesmo da página) -->
     <color name="xp_azul">#0A246A</color>
-    <color name="creeper_fundo">#4CAF50</color>
+    <!-- cinza do fundo do ícone (android/design/icone.png) -->
+    <color name="icone_fundo">#8D8782</color>
 </resources>

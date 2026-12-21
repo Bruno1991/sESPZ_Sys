@@ -30,6 +30,8 @@ não está funcionando", só tirar e pôr o cabo resolve (reiniciar o driver ped
 O PIN do aparelho é do dono: não o mostre nem grave em arquivo do projeto. Para testar, use a serial `apagar pin`,
 crie um PIN de teste pelo `testes/protocolo.py` e, no fim, `apagar pin` de novo para o dono criar o dele.
 **`resetar` também apaga o Wi-Fi**, e a senha não está em lugar nenhum do PC.
+O `.bin` único da Release (`merge_bin`, endereço `0x0`) também apaga a NVS (Wi-Fi, PIN, pet): o `merge_bin` preenche
+os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0x10000` (ou `pio run -t upload`).
 
 ## Arquitetura
 
