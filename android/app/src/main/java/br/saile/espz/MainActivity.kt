@@ -1,0 +1,221 @@
+package br.saile.espz
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.io.File
+
+/** Tela única: a página do ESPZ (a mesma da web) numa WebView, com o Bluetooth feito aqui no app. */
+class MainActivity : ComponentActivity(), Ble.Ouvinte {
+
+    companion object {
+        private const val HOST = "appassets.androidplatform.net"
+        private const val INICIO = "https://$HOST/web/index.html"
+    }
+
+    lateinit var ble: Ble
+        private set
+    private lateinit var web: WebView
+    private val main = Handler(Looper.getMainLooper())
+    private var escolhaArquivo: ValueCallback<Array<Uri>>? = null
+
+    private val pedirPermissoes = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        if (r.values.all { it }) conectarComPermissoes()
+        else status("erro:sem permissão de Bluetooth")
+    }
+
+    private val pedirLigar = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (ble.bluetoothLigado) ble.conectar() else status("erro:Bluetooth desligado")
+    }
+
+    private val pedirEscrita = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) Toast.makeText(this, "Permitido: salve de novo", Toast.LENGTH_SHORT).show()
+    }
+
+    private val escolher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        escolhaArquivo?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        escolhaArquivo = null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ble = Ble(this, this)
+
+        // a página ocupa a área entre as barras do sistema; o fundo azul do tema aparece atrás delas
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        val raiz = FrameLayout(this)
+        web = WebView(this)
+        raiz.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(raiz) { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(raiz)
+
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mediaPlaybackRequiresUserGesture = true
+        }
+        val carregador = WebViewAssetLoader.Builder()
+            .setDomain(HOST)
+            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                carregador.shouldInterceptRequest(request.url)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.host == HOST) return false
+                // links de fora abrem no navegador
+                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: ActivityNotFoundException) {}
+                return true
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                escolhaArquivo?.onReceiveValue(null)
+                escolhaArquivo = callback
+                return try {
+                    // .ir não tem tipo MIME próprio: aceita qualquer arquivo e a página confere o conteúdo
+                    escolher.launch("*/*")
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    escolhaArquivo = null
+                    false
+                }
+            }
+        }
+        web.addJavascriptInterface(PonteJs(this), "EspzNativo")
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (web.canGoBack()) web.goBack() else finish()
+            }
+        })
+
+        if (savedInstanceState == null) web.loadUrl(INICIO) else web.restoreState(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        ble.desconectar()
+        web.destroy()
+        super.onDestroy()
+    }
+
+    fun naPrincipal(bloco: () -> Unit) {
+        main.post { if (!isDestroyed) bloco() }
+    }
+
+    // ---- Bluetooth ----
+
+    private fun permissoesBle(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+    fun conectarComPermissoes() {
+        val faltam = permissoesBle().filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (faltam.isNotEmpty()) return pedirPermissoes.launch(faltam.toTypedArray())
+        if (!ble.bluetoothLigado) {
+            return try {
+                pedirLigar.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            } catch (_: Exception) {
+                status("erro:Bluetooth desligado")
+            }
+        }
+        ble.conectar()
+    }
+
+    override fun status(s: String) = chamarPagina("status", s)
+
+    override fun mensagem(texto: String) = chamarPagina("receber", texto)
+
+    private fun chamarPagina(funcao: String, texto: String) {
+        // o texto vai como literal de string JS (JSONObject.quote escapa aspas, barras e quebras)
+        val js = "window.espzNativo && window.espzNativo.$funcao(${JSONObject.quote(texto)})"
+        naPrincipal { web.evaluateJavascript(js, null) }
+    }
+
+    // ---- arquivos ----
+
+    /** Chamado pela ponte (fora da thread principal). */
+    fun salvarArquivo(nome: String, texto: String): Boolean {
+        val arquivo = Arquivos.nomeSeguro(nome)
+        val ok = try {
+            if (Build.VERSION.SDK_INT >= 29) salvarMediaStore(arquivo, texto) else salvarAntigo(arquivo, texto)
+        } catch (_: Exception) {
+            false
+        }
+        naPrincipal {
+            Toast.makeText(this, if (ok) "Salvo em Downloads/ESPZ/$arquivo" else "Não deu para salvar $arquivo", Toast.LENGTH_SHORT).show()
+        }
+        return ok
+    }
+
+    @RequiresApi(29)
+    private fun salvarMediaStore(nome: String, texto: String): Boolean {
+        val valores = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, nome)
+            put(MediaStore.MediaColumns.MIME_TYPE, Arquivos.tipo(nome))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ESPZ")
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores) ?: return false
+        contentResolver.openOutputStream(uri)?.use { it.write(texto.toByteArray(Charsets.UTF_8)) } ?: return false
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun salvarAntigo(nome: String, texto: String): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            naPrincipal { pedirEscrita.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
+            return false
+        }
+        val pasta = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ESPZ")
+        if (!pasta.isDirectory && !pasta.mkdirs()) return false
+        File(pasta, nome).writeText(texto, Charsets.UTF_8)
+        return true
+    }
+}

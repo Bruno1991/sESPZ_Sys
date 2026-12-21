@@ -1,0 +1,325 @@
+// Sessões: quem está conectado (WebSocket ou Bluetooth), quem já entrou com o PIN, as chamadas aos módulos e os
+// eventos. Tudo aqui roda no loop(); as outras tarefas só põem mensagens na fila.
+#include <Preferences.h>
+#include <WiFi.h>
+
+#include "sistema.h"
+
+static Preferences prefs;
+
+// ---------------------------------------------------------------- fila (qualquer tarefa -> loop)
+
+enum class Tipo : uint8_t { MENSAGEM, ABRIU, FECHOU };
+struct Item {
+  uint32_t canal;
+  Tipo tipo;
+  char *txt;  // só em MENSAGEM; o loop libera
+};
+static QueueHandle_t fila;
+
+static void enfileirar(uint32_t canal, Tipo tipo, char *txt) {
+  Item it{canal, tipo, txt};
+  if (xQueueSend(fila, &it, pdMS_TO_TICKS(tipo == Tipo::MENSAGEM ? 0 : 50)) != pdTRUE) free(txt);
+}
+
+void chegou(uint32_t canal, const char *txt, size_t n) {
+  if (!n || n > MAX_MENSAGEM) return;
+  char *c = (char *)malloc(n + 1);
+  if (!c) return;
+  memcpy(c, txt, n);
+  c[n] = 0;
+  enfileirar(canal, Tipo::MENSAGEM, c);
+}
+void abriu(uint32_t canal) { enfileirar(canal, Tipo::ABRIU, nullptr); }
+void fechou(uint32_t canal) { enfileirar(canal, Tipo::FECHOU, nullptr); }
+
+// ---------------------------------------------------------------- PIN
+
+static char pin[7];  // vazio: aparelho sem dono
+static uint8_t errosPin = 0;
+static uint32_t bloqueadoDesde = 0;
+
+bool temPin() { return pin[0]; }
+
+static bool pinBloqueado() {
+  if (errosPin < 5) return false;
+  if (millis() - bloqueadoDesde < 60000) return true;
+  errosPin = 0;
+  return false;
+}
+
+static bool pinValido(const char *p) {
+  if (!p || strlen(p) != 6) return false;
+  for (int i = 0; i < 6; i++)
+    if (!isdigit((unsigned char)p[i])) return false;
+  return true;
+}
+
+static bool pinCerto(const char *p) {
+  if (pinBloqueado() || !temPin() || !p) return false;
+  // compara tudo, sem sair no primeiro caractere diferente
+  uint8_t dif = strlen(p) != 6;
+  for (int i = 0; i < 6 && p[i]; i++) dif |= p[i] ^ pin[i];
+  if (!dif) {
+    errosPin = 0;
+    return true;
+  }
+  if (++errosPin >= 5) bloqueadoDesde = millis();
+  return false;
+}
+
+static void gravarPin(const char *p) {
+  strlcpy(pin, p, sizeof pin);
+  prefs.putString("pin", pin);
+  prefs.putBool("pinDono", true);
+}
+
+void apagarPin() {
+  pin[0] = 0;
+  prefs.remove("pin");
+  registrar("PIN apagado: o próximo a conectar cria um novo");
+}
+
+// ---------------------------------------------------------------- conexões
+
+struct Sessao {
+  uint32_t canal;  // 0 = livre
+  bool entrou;
+};
+static Sessao sessoes[MAX_CONEXOES + 2];  // folga para quem ainda não entrou
+static bool mandarEstado = false;
+
+static Sessao *achar(uint32_t canal) {
+  for (Sessao &s : sessoes)
+    if (s.canal == canal) return &s;
+  return nullptr;
+}
+
+int conectados() {
+  int n = 0;
+  for (Sessao &s : sessoes) n += s.entrou;
+  return n;
+}
+
+static void enviar(uint32_t canal, const String &s) {
+  if (canal == CANAL_BLE) bleEnviar(s);
+  else wsEnviar(canal, s);
+}
+
+static void enviarJson(uint32_t canal, JsonDocument &j) {
+  String s;
+  serializeJson(j, s);
+  enviar(canal, s);
+}
+
+static void paraTodos(const String &s) {
+  for (Sessao &x : sessoes)
+    if (x.entrou) enviar(x.canal, s);
+}
+
+void evento(const char *mod, const char *nome, JsonVariantConst dados) {
+  JsonDocument j;
+  j["t"] = "evento";
+  j["mod"] = mod;
+  j["nome"] = nome;
+  j["dados"] = dados;
+  String s;
+  serializeJson(j, s);
+  paraTodos(s);
+}
+
+void estadoMudou() { mandarEstado = true; }
+
+static void infoSistema(JsonVariant v) {
+  v["versao"] = VERSAO;
+  v["ip"] = ipTexto();
+  v["rede"] = nomeRede();
+  v["rssi"] = rssiRede();
+  v["wifi"] = redeConectada();
+  v["ble"] = bleConectado();
+  v["memoria"] = ESP.getFreeHeap();
+  v["memoriaMin"] = ESP.getMinFreeHeap();
+  v["ligado"] = millis() / 1000;
+  v["conectados"] = conectados();
+  int mv = bateriaMv();
+  if (mv >= 0) v["bateria"] = mv;
+  else v["bateria"] = nullptr;
+  JsonArray m = v["modulos"].to<JsonArray>();
+  m.add("sistema");
+  m.add("pino");
+  m.add("ir");
+  m.add("pet");
+}
+
+static void enviarEstado(uint32_t canal) {
+  JsonDocument j;
+  j["t"] = "estado";
+  infoSistema(j.as<JsonVariant>());
+  petJson(j["pet"].to<JsonObject>());
+  if (canal) return enviarJson(canal, j);
+  String s;
+  serializeJson(j, s);
+  paraTodos(s);
+}
+
+// Todo mundo saiu: nada fica ligado sem alguém olhando.
+static void ninguemMais() {
+  soltarPinos();
+  pararIr();
+}
+
+static void entrou(Sessao &s) {
+  s.entrou = true;
+  enviar(s.canal, "{\"t\":\"entrou\",\"ok\":true}");
+  enviarHistorico([&s](const char *l) {
+    JsonDocument m;
+    m["t"] = "log";
+    m["linha"] = l;
+    enviarJson(s.canal, m);
+  });
+  enviarEstado(s.canal);
+  registrar("entrou: %s", s.canal == CANAL_BLE ? "Bluetooth" : "rede");
+  estadoMudou();
+}
+
+static void recusar(uint32_t canal, const char *erro) {
+  enviar(canal, String("{\"t\":\"entrou\",\"ok\":false,\"erro\":\"") + erro + "\"}");
+}
+
+// ---------------------------------------------------------------- módulo sistema
+
+static bool chamarSistema(const char *fn, Args a, JsonVariant valor, String &erro) {
+  if (!strcmp(fn, "info")) {
+    infoSistema(valor.to<JsonObject>());
+  } else if (!strcmp(fn, "redes")) {
+    buscarRedes();
+  } else if (!strcmp(fn, "wifi")) {
+    const char *ssid = a[0] | "";
+    const char *senha = a[1] | "";
+    if (!ssid[0] || strlen(ssid) > 32 || strlen(senha) > 63) return erro = "Nome ou senha inválidos", false;
+    testarRede(ssid, senha);
+  } else if (!strcmp(fn, "esquecer_wifi")) {
+    esquecerRede();
+  } else if (!strcmp(fn, "trocar_pin")) {
+    if (!pinCerto(a[0] | "")) return erro = "PIN atual errado", false;
+    if (!pinValido(a[1] | "")) return erro = "O PIN novo precisa de 6 números", false;
+    gravarPin(a[1] | "");
+    registrar("PIN trocado");
+  } else if (!strcmp(fn, "reiniciar")) {
+    registrar("reiniciando a pedido do app");
+    xTaskCreate([](void *) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      ESP.restart();
+    }, "reiniciar", 2048, nullptr, 1, nullptr);
+  } else {
+    return erro = String("sistema.") + fn + " não existe", false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- mensagens
+
+static void chamar(uint32_t canal, JsonDocument &j) {
+  const char *mod = j["mod"] | "";
+  const char *fn = j["fn"] | "";
+  Args a = j["args"].as<JsonArrayConst>();
+  JsonDocument r;
+  r["t"] = "resposta";
+  r["id"] = j["id"];
+  String erro;
+  JsonVariant valor = r["valor"].to<JsonVariant>();
+  bool ok;
+  if (!strcmp(mod, "sistema")) ok = chamarSistema(fn, a, valor, erro);
+  else if (!strcmp(mod, "pino")) ok = chamarPino(fn, a, valor, erro);
+  else if (!strcmp(mod, "ir")) ok = chamarIr(fn, a, valor, erro);
+  else if (!strcmp(mod, "pet")) ok = chamarPet(fn, a, valor, erro);
+  else ok = false, erro = String("módulo ") + mod + " não existe";
+  if (erro.isEmpty() && !ok) erro = "falhou";
+  r["ok"] = ok;
+  if (ok) {
+    if (valor.isUnbound() || valor.isNull()) r["valor"] = nullptr;
+  } else {
+    r.remove("valor");
+    r["erro"] = erro;
+  }
+  enviarJson(canal, r);
+}
+
+static void mensagem(uint32_t canal, const char *txt) {
+  Sessao *s = achar(canal);
+  if (!s) return;
+  JsonDocument j;
+  if (deserializeJson(j, txt)) return;
+  const char *t = j["t"] | "";
+  if (s->entrou) {
+    if (!strcmp(t, "chamar")) chamar(canal, j);
+    return;
+  }
+  if (!strcmp(t, "entrar")) {
+    if (!temPin()) return recusar(canal, "sem_pin");
+    if (conectados() >= MAX_CONEXOES) return recusar(canal, "cheio");
+    if (pinBloqueado()) return recusar(canal, "bloqueado");
+    if (!(j["pin"] | "")[0]) return recusar(canal, "pin");  // app sem PIN guardado: pergunta, não conta como erro
+    if (!pinCerto(j["pin"] | "")) return recusar(canal, pinBloqueado() ? "bloqueado" : "pin");
+    entrou(*s);
+  } else if (!strcmp(t, "criar_pin")) {
+    if (temPin()) return recusar(canal, "pin");
+    if (!pinValido(j["pin"] | "")) return recusar(canal, "pin");
+    gravarPin(j["pin"] | "");
+    registrar("PIN criado pelo dono");
+    entrou(*s);
+  }
+}
+
+void cuidarSessoes() {
+  Item it;
+  while (xQueueReceive(fila, &it, 0) == pdTRUE) {
+    Sessao *s = achar(it.canal);
+    if (it.tipo == Tipo::ABRIU) {
+      if (!s) s = achar(0);
+      if (s) *s = {it.canal, false};
+      else if (it.canal == CANAL_BLE) bleFechar();
+      else wsFechar(it.canal);
+    } else if (it.tipo == Tipo::FECHOU) {
+      if (s) {
+        bool estava = s->entrou;
+        *s = {0, false};
+        if (estava) {
+          registrar("saiu: %s", it.canal == CANAL_BLE ? "Bluetooth" : "rede");
+          if (!conectados()) ninguemMais();
+          estadoMudou();
+        }
+      }
+    } else {
+      mensagem(it.canal, it.txt);
+      free(it.txt);
+    }
+  }
+  static uint32_t quando = 0;
+  if (mandarEstado || millis() - quando >= ESTADO_MS) {
+    mandarEstado = false;
+    quando = millis();
+    if (conectados()) enviarEstado(0);
+  }
+}
+
+// O histórico também vai para quem está conectado.
+void enviarLogSessoes(const char *linha) {
+  if (!conectados()) return;
+  JsonDocument m;
+  m["t"] = "log";
+  m["linha"] = linha;
+  String s;
+  serializeJson(m, s);
+  paraTodos(s);
+}
+
+void iniciarSessoes() {
+  fila = xQueueCreate(24, sizeof(Item));
+  prefs.begin("espz");
+  // Até a 0.1.x o PIN era sorteado pelo aparelho; agora quem cria é o dono.
+  if (!prefs.getBool("pinDono", false)) prefs.remove("pin");
+  String p = prefs.getString("pin", "");
+  if (pinValido(p.c_str())) strlcpy(pin, p.c_str(), sizeof pin);
+  else pin[0] = 0;
+}

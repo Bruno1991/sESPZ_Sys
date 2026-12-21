@@ -1,76 +1,69 @@
 #pragma once
-// O que as partes do firmware compartilham. Tudo roda na tarefa do loop(), menos os retornos da rede
-// (tarefa async_tcp), que só põem pedidos na fila (`pedir`) e leem cópias prontas.
+// O que as partes do firmware compartilham. Contrato com os apps: docs/protocolo.md.
+//
+// Tudo que mexe em hardware, NVS ou sessões roda na tarefa do loop(). Os retornos da rede (tarefa async_tcp) e do
+// Bluetooth (tarefa do NimBLE) só põem mensagens na fila (`chegou`, `abriu`, `fechou`).
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <U8g2lib.h>
 
 #include <functional>
 
 #include "config.h"
 
-// ---- hw.cpp: tela, encoder, buzzer, SD e histórico
-extern U8G2_ST7920_128X64_F_SW_SPI tela;
-extern volatile bool sdOk;
-void iniciarHw();
-void montarSd();
-int32_t lerGiro();          // cliques do encoder desde a última leitura (+ direita)
-bool botaoNoFundo();        // botão do encoder apertado (nível já filtrado)
-uint32_t repiquesBotao();   // diagnóstico: repiques do botão descartados pelo filtro
-void bip(uint16_t ms);
-void cuidarBip();
-void registrar(const char *fmt, ...);  // histórico, serial e console da página. Nunca registre PIN nem senha.
+// ---- main.cpp: histórico
+void registrar(const char *fmt, ...);  // serial e console dos apps. Nunca registre PIN nem senha.
 void enviarHistorico(std::function<void(const char *)> f);
-bool pinoPermitido(int p, bool saida);
-bool caminhoGravavel(const String &c);  // dentro de /www ou /apps, nome simples
-void criarPastas(const String &c);
-bool trocarTmp(const String &c);         // c.tmp vira c
-bool apagarPasta(const String &c);
 
-// ---- interface.cpp: o que aparece no display e o que o botão faz
-enum class Tecla : uint8_t { GIRA, CLIQUE, SEGURA, CURSOR, APAGA, ENTER };
-void tecla(Tecla t, int n = 0);     // do encoder, da página ou da serial
-void cuidarBotao();
-uint32_t girosIgnorados();  // diagnóstico: giros descartados por virem junto com o aperto
-void desenharSeMudou();
-void telaMudou();
-void pedirTexto(const char *titulo, const char *inicial, std::function<void(bool ok, const char *txt)> fim);
-bool textoAberto(String *titulo, String *valor);
-void responderTexto(const char *valor);  // a página mandou o texto pronto
-void aviso(const char *titulo, const char *texto);
-void abrirRedes();
-void iniciarInterface();
+// ---- sessao.cpp: conexões, PIN, chamadas e eventos
+// Canal: id do cliente WebSocket, ou CANAL_BLE para o Bluetooth.
+constexpr uint32_t CANAL_BLE = 0x80000001;
+void iniciarSessoes();
+void chegou(uint32_t canal, const char *txt, size_t n);  // qualquer tarefa
+void abriu(uint32_t canal);                               // qualquer tarefa
+void fechou(uint32_t canal);                              // qualquer tarefa
+void cuidarSessoes();
+void evento(const char *mod, const char *nome, JsonVariantConst dados);  // para todos os que entraram
+void estadoMudou();      // manda o estado no próximo loop
+void apagarPin();        // botão BOOT ou serial "resetar"
+bool temPin();
+int conectados();        // sessões que entraram
+void enviarLogSessoes(const char *linha);
 
-// ---- apps.cpp: programas do SD (/apps/<id>/main.lua)
-struct InfoApp {
-  String id, nome, descricao, versao;
-  bool web;  // tem web.html
-};
-extern InfoApp apps[MAX_APPS];
-extern int nApps;
-extern uint32_t versaoApps;  // muda quando a lista muda
-void listarApps();
-bool abrirApp(const String &id);
-void fecharApp(const char *motivo = nullptr);
-const char *appAberto();  // id ou nullptr
-void teclaApp(Tecla t, int n);
-bool quadroApp();          // desenha o programa; false se não há programa aberto
-void mensagemApp(const char *json);
-void cuidarApps();
-
-// ---- rede.cpp: Wi-Fi, PIN, API e WebSocket
-extern char pin[7];
+// ---- rede.cpp: Wi-Fi (só cliente), página embutida e WebSocket
 void iniciarRede();
 void cuidarRede();
 void testarRede(const String &ssid, const String &senha);
-int8_t resultadoRede();  // 0 tentando, 1 conectou, -1 falhou
 void esquecerRede();
+void buscarRedes();      // resultado no evento sistema/redes
 bool redeConectada();
 String ipTexto();
-void enviarTelaWeb();               // quadro novo do display para as páginas
-void enviarLogWeb(const char *linha);
-void enviarAppWeb(const char *id, const String &json);
-void enviarEstadoWeb();
-// Pedido que veio da rede e será feito no loop(): {"t":"tecla"|"abrir"|"fechar"|"texto"|"app"|"reiniciar"|"apps", ...}
-void pedir(const String &json);
-void cuidarPedidos();
+String nomeRede();
+int rssiRede();
+void wsEnviar(uint32_t id, const String &s);
+void wsFechar(uint32_t id);
+
+// ---- ble.cpp: Nordic UART
+void iniciarBle();
+void bleEnviar(const String &s);
+void bleFechar();
+bool bleConectado();
+
+// ---- modulos: cada um responde "chamar" (ok = true e valor, ou false e erro)
+using Args = JsonArrayConst;
+bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro);
+void soltarPinos();      // a última sessão saiu: tudo volta a entrada
+JsonDocument pinosLivres();
+
+void iniciarIr();
+bool chamarIr(const char *fn, Args a, JsonVariant valor, String &erro);
+void cuidarIr();
+void pararIr();
+bool autotesteIr();      // com um fio do GPIO25 ao GPIO35
+
+void iniciarPet();
+bool chamarPet(const char *fn, Args a, JsonVariant valor, String &erro);
+void cuidarPet();
+void petUsou();          // o aparelho foi usado: humor e experiência
+void petJson(JsonVariant v);
+
+int bateriaMv();         // -1 sem bateria

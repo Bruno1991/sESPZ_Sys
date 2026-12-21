@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESPZ</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="xp.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Conectar (app Android: Bluetooth) -->
+  <div id="conectar" class="window active login" hidden>
+    <div class="title-bar"><svg class="ico" aria-hidden="true"><use href="icons.svg#chip"/></svg><div class="title-bar-text">Conectar ao ESPZ</div></div>
+    <div class="window-body">
+      <div class="hero"><canvas id="conectar-pet" class="pet-mini" width="8" height="8" aria-hidden="true"></canvas>
+        <div><p>Ligue o ESPZ e deixe o Bluetooth do celular ligado.</p><p id="conectar-status" class="muted"></p></div></div>
+      <div class="buttons"><button id="conectar-botao" class="primary" type="button">Procurar ESPZ</button></div>
+    </div>
+  </div>
+
+  <!-- Entrar com o PIN, ou criar o PIN num aparelho novo -->
+  <form id="login" class="window active login" hidden>
+    <div class="title-bar"><svg class="ico" aria-hidden="true"><use href="icons.svg#key"/></svg><div class="title-bar-text" id="login-titulo">Entrar no ESPZ</div></div>
+    <div class="window-body">
+      <p id="login-texto">Digite o PIN de 6 números.</p>
+      <label for="login-pin">PIN:</label>
+      <input id="login-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" pattern="[0-9]{6}" required>
+      <div id="login-repetir" hidden>
+        <label for="login-pin2">Repita o PIN:</label>
+        <input id="login-pin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" pattern="[0-9]{6}">
+      </div>
+      <div class="checkbox-row"><input id="login-lembrar" type="checkbox" checked><label for="login-lembrar">Lembrar neste aparelho</label></div>
+      <p id="login-erro" class="muted" hidden></p>
+      <div class="buttons"><button class="primary">Entrar</button></div>
+    </div>
+  </form>
+
+  <div id="app" class="window active" hidden>
+    <div class="title-bar">
+      <svg class="ico" aria-hidden="true"><use href="icons.svg#chip"/></svg>
+      <h1 class="title-bar-text" id="title">ESPZ</h1>
+    </div>
+    <div class="window-body frame">
+      <aside id="pane" aria-label="Programas e tarefas"></aside>
+      <main class="tabs">
+        <menu id="tabs" role="tablist" aria-label="Seções"></menu>
+        <div id="panel" role="tabpanel" tabindex="-1"></div>
+      </main>
+    </div>
+    <footer id="status" class="status-bar"></footer>
+  </div>
+
+  <div id="balloons" aria-live="polite"></div>
+  <script src="ir.js"></script>
+  <script src="pet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

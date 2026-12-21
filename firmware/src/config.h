@@ -1,34 +1,31 @@
 #pragma once
-// Pinagem e limites do ESPZ. A tabela completa, com o que foi medido na bancada e o que é só reserva, está no CLAUDE.md.
-#include <stdint.h>
+// Versão, pinos e limites do ESPZ. Pinos: docs/hardware.md (o que está medido e o que é proposta).
 
-static const char VERSAO[] = "0.1.1";
-static const char NOME_REDE[] = "espz";  // http://espz.local
+#define VERSAO "0.2.0"
+#define NOME_REDE "espz"   // espz.local e nome no roteador
+#define NOME_BLE "ESPZ"
 
-// Display RepRapDiscount Full Graphic Smart Controller (confirmados na bancada)
-static const uint8_t TELA_E = 18, TELA_RW = 19, TELA_RS = 21;
-static const uint8_t SD_SCK = 25, SD_MISO = 32, SD_MOSI = 26, SD_CS = 33;
-static const uint8_t ENC_A = 14, ENC_B = 13, ENC_BOTAO = 22;
-static const uint8_t BOTAO_2 = 27;  // lido do firmware original, não confirmado
-static const uint8_t BUZZER = 23;   // ativo: soa em nível alto; parado fica em pull-down
-static const uint8_t LED_PLACA = 2; // LED azul do DevKit
+// Placa
+#define PINO_BOOT 0        // botão BOOT: segurar 5 s apaga PIN e Wi-Fi
+#define SEGURAR_BOOT_MS 5000
 
-// Pinos que os programas podem usar pelo módulo `pino` (os demais são do sistema ou da flash).
-// Saída: 2, 4, 5, 12, 15, 16, 17. Só entrada: 34, 35, 36, 39 (sem pull-up interno).
-static const uint8_t PINOS_SAIDA[] = {2, 4, 5, 12, 15, 16, 17};
-static const uint8_t PINOS_ENTRADA[] = {34, 35, 36, 39};
+// Infravermelho (RMT, 1 tick = 1 µs)
+#define PINO_IR_TX 25      // emissor por transistor, ativo em nível alto
+#define PINO_IR_RX 35      // receptor tipo TSOP/VS1838 (saída em nível baixo com sinal)
+#define IR_MAX_TEMPOS 1024 // marcas e espaços de um sinal
+#define IR_FIM_US 12000    // silêncio que encerra uma captura
+#define IR_APRENDER_MAX_S 30
 
-// Programas (Lua)
-static const size_t LUA_MEMORIA = 72 * 1024;      // teto de memória de um programa
-static const uint32_t LUA_TEMPO_MS = 300;         // uma chamada do programa não pode passar disso
-static const size_t DADOS_MAX = 16 * 1024;        // tamanho máximo de um arquivo gravado por um programa
-static const int MAX_APPS = 24;
+// Bateria: divisor 100k/100k no GPIO34 (metade da tensão); abaixo do mínimo, sem bateria
+#define PINO_BATERIA 34
+#define BATERIA_DIVISOR 2.0f
+#define BATERIA_MINIMA_MV 2500
 
-// Botão do encoder
-static const uint32_t SEGURAR_MS = 1200;          // segurar: voltar / sair do programa
-static const uint32_t BARRA_APOS_MS = 300;        // a barra de "segurando" aparece depois disso
-static const uint32_t GIRO_APERTADO_MS = 150;     // no texto, apertar e girar só move o cursor depois disso
-static const uint32_t GIRO_ESPERA_MS = 30;        // giro só vale se o botão não for apertado logo em seguida
-static const uint32_t GIRO_APOS_SOLTAR_MS = 80;   // giro logo depois de soltar é o dedo saindo do eixo
-static const uint32_t SEGURAR_APAGAR_MS = 1000;   // no texto: segurar parado e soltar apaga
-static const uint32_t SEGURAR_ENTER_MS = 3000;    // no texto: segurar é o enter
+// Pinos que o módulo `pino` aceita (o resto é do sistema ou reservado aos módulos)
+#define PINOS_SAIDA {2, 4, 13, 14, 17, 32, 33}
+#define PINOS_ENTRADA {2, 4, 13, 14, 17, 32, 33, 36, 39}
+
+// Conexões e mensagens
+#define MAX_CONEXOES 4     // WebSocket + Bluetooth, já com PIN
+#define MAX_MENSAGEM 8192  // bytes de uma mensagem JSON, nos dois sentidos
+#define ESTADO_MS 5000     // estado periódico para os conectados

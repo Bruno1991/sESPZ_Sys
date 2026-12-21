@@ -1,1 +1,0 @@
-{ "nome": "LED da placa", "descricao": "Liga, desliga ou pisca o LED azul do ESP32 (GPIO2), no display ou na página.", "versao": "1.0" }

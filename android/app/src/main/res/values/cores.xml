@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- azul da barra de título do tema XP (o mesmo da página) -->
+    <color name="xp_azul">#0A246A</color>
+    <color name="creeper_fundo">#4CAF50</color>
+</resources>

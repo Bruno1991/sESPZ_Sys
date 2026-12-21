@@ -1,154 +1,122 @@
-// ESPZ: sistema que roda programinhas do SD no display (encoder) e no navegador (rede de casa).
-// O ESP32 guarda só o firmware; páginas ficam em /www e programas em /apps, no cartão.
-#include <SD.h>
-#include <mbedtls/base64.h>
-
+// ESPZ: o ESP32 guarda só o sistema (rede, Bluetooth, pinos, infravermelho, pet). Os programas moram no app Android e
+// na página que o próprio aparelho serve. Contrato: docs/protocolo.md.
 #include "sistema.h"
 
-// "gravar <caminho> <tamanho>" e depois linhas em base64, cada uma respondida com "ok <total>".
-static File serialArq;
-static String serialCaminho;
-static size_t serialTotal = 0, serialFeito = 0;
+// ---------------------------------------------------------------- histórico
 
-static void linhaArquivo(const String &linha) {
-  uint8_t buf[512];
-  size_t n = 0;
-  if (linha == "cancelar" ||
-      mbedtls_base64_decode(buf, sizeof buf, &n, (const uint8_t *)linha.c_str(), linha.length()) ||
-      serialArq.write(buf, n) != n || serialFeito + n > serialTotal) {
-    serialArq.close();
-    serialTotal = 0;
-    Serial.println("erro");
+static char historico[40][120];
+static int hIni = 0, hN = 0;
+
+void registrar(const char *fmt, ...) {
+  char msg[100];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(msg, sizeof msg, fmt, ap);
+  va_end(ap);
+  char *l = historico[(hIni + hN) % 40];
+  snprintf(l, sizeof historico[0], "%lus %s", (unsigned long)(millis() / 1000), msg);
+  if (hN < 40) hN++;
+  else hIni = (hIni + 1) % 40;
+  Serial.println(l);
+  enviarLogSessoes(l);
+}
+
+void enviarHistorico(std::function<void(const char *)> f) {
+  for (int i = 0; i < hN; i++) f(historico[(hIni + i) % 40]);
+}
+
+int bateriaMv() {
+  int mv = analogReadMilliVolts(PINO_BATERIA) * BATERIA_DIVISOR;
+  return mv >= BATERIA_MINIMA_MV ? mv : -1;
+}
+
+// ---------------------------------------------------------------- botão BOOT: segurar 5 s apaga PIN e Wi-Fi
+
+static void resetar() {
+  apagarPin();
+  esquecerRede();
+}
+
+static void cuidarBoot() {
+  static uint32_t desde = 0;
+  static bool feito = false;
+  if (digitalRead(PINO_BOOT) == HIGH) {
+    desde = 0;
+    feito = false;
     return;
   }
-  serialFeito += n;
-  if (serialFeito == serialTotal) {
-    serialArq.close();
-    serialTotal = 0;
-    bool ok = trocarTmp(serialCaminho);
-    Serial.println(ok ? "gravado" : "erro");
-    if (serialCaminho.startsWith("/apps/")) listarApps();
-  } else {
-    Serial.printf("ok %u\n", (unsigned)serialFeito);
+  if (!desde) desde = millis();
+  if (!feito && millis() - desde >= SEGURAR_BOOT_MS) {
+    feito = true;
+    registrar("botão BOOT segurado: PIN e Wi-Fi apagados");
+    resetar();
   }
 }
 
+// ---------------------------------------------------------------- serial
+
 static void executar(const String &linha) {
-  if (serialTotal) return linhaArquivo(linha);
-  int e = linha.lastIndexOf(' ');
   if (linha == "estado") {
-    Serial.printf("versao %s | sd %d | wifi %d ip %s | app %s | heap %lu min %lu | repiques %lu giros ignorados %lu\n",
-                  VERSAO, sdOk, redeConectada(), ipTexto().c_str(), appAberto() ? appAberto() : "-",
-                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(), (unsigned long)repiquesBotao(),
-                  (unsigned long)girosIgnorados());
-  } else if (linha == "pin") {
-    Serial.println(pin);
-  } else if (linha == "foto") {  // buffer da tela em hexadecimal (1024 bytes, 16 por linha de pixels)
-    const uint8_t *b = tela.getBufferPtr();
-    for (int i = 0; i < 1024; i++) Serial.printf("%02x%s", b[i], i % 64 == 63 ? "\n" : "");
-    Serial.println("fim");
+    Serial.printf("versao %s | wifi %d ip %s | ble %d | conectados %d | pin %s | heap %lu min %lu | bateria %d\n",
+                  VERSAO, redeConectada(), ipTexto().c_str(), bleConectado(), conectados(),
+                  temPin() ? "criado" : "sem dono", (unsigned long)ESP.getFreeHeap(),
+                  (unsigned long)ESP.getMinFreeHeap(), bateriaMv());
   } else if (linha == "log") {
     enviarHistorico([](const char *l) { Serial.println(l); });
     Serial.println("fim");
-  } else if (linha == "apps") {
-    listarApps();
-    for (int i = 0; i < nApps; i++) Serial.printf("  %s  %s%s\n", apps[i].id.c_str(), apps[i].nome.c_str(), apps[i].web ? " (web)" : "");
-    Serial.println("fim");
-  } else if (linha.startsWith("abrir ")) {
-    abrirApp(linha.substring(6));
-  } else if (linha == "fechar") {
-    fecharApp("fechado pela serial");
-  } else if (linha.startsWith("gira ")) {
-    tecla(Tecla::GIRA, linha.substring(5).toInt());
-  } else if (linha == "clique") {
-    tecla(Tecla::CLIQUE);
-  } else if (linha == "segura") {
-    tecla(Tecla::SEGURA);
-  } else if (linha.startsWith("cursor ")) {
-    tecla(Tecla::CURSOR, linha.substring(7).toInt());
-  } else if (linha == "apaga") {
-    tecla(Tecla::APAGA);
-  } else if (linha == "enter") {
-    tecla(Tecla::ENTER);
-  } else if (linha == "tela") {
-    tela.begin();
-    telaMudou();
   } else if (linha.startsWith("wifi {")) {  // mandado por wifi.py; a senha nunca é repetida na serial
     JsonDocument j;
     if (deserializeJson(j, linha.substring(5)) || !(j["ssid"] | "")[0]) return (void)Serial.println("wifi invalido");
     testarRede(j["ssid"] | "", j["senha"] | "");
-    Serial.println("wifi tentando");
   } else if (linha == "esquecer wifi") {
     esquecerRede();
-  } else if (linha.startsWith("ls ")) {
-    File d = SD.open(linha.substring(3));
-    if (!d || !d.isDirectory()) Serial.println("nao existe");
-    else
-      for (File f = d.openNextFile(); f; f = d.openNextFile())
-        Serial.printf("  %s %s %u\n", f.isDirectory() ? "pasta" : "arq  ", f.name(), (unsigned)f.size());
-    Serial.println("fim");
-  } else if (linha.startsWith("gravar ") && e > 7) {
-    serialCaminho = linha.substring(7, e);
-    long total = linha.substring(e + 1).toInt();
-    if (!sdOk || !caminhoGravavel(serialCaminho) || total <= 0) return (void)Serial.println("erro");
-    criarPastas(serialCaminho);
-    serialArq = SD.open(serialCaminho + ".tmp", FILE_WRITE);
-    if (!serialArq) return (void)Serial.println("erro");
-    serialTotal = total;
-    serialFeito = 0;
-    Serial.println("ok 0");
-  } else if (linha.startsWith("apagar ")) {
-    String c = linha.substring(7);
-    Serial.println(caminhoGravavel(c) && apagarPasta(c) ? "apagado" : "erro");
+  } else if (linha == "apagar pin") {
+    apagarPin();
+  } else if (linha == "resetar") {
+    resetar();
+  } else if (linha == "autoteste ir") {
+    autotesteIr();
   } else if (linha == "reiniciar") {
     ESP.restart();
   } else {
-    Serial.println(
-        "Comandos: estado, pin, foto, log, apps, abrir <id>, fechar, gira <n>, clique, segura, cursor <n>, apaga, enter, "
-        "tela, wifi {json}, esquecer wifi, ls <pasta>, gravar <caminho> <tamanho>, apagar <caminho>, reiniciar");
+    Serial.println("Comandos: estado, log, wifi {json}, esquecer wifi, apagar pin, resetar (apaga PIN e Wi-Fi), autoteste ir, reiniciar");
   }
 }
 
-void setup() {
-  Serial.setRxBufferSize(2048);
-  Serial.begin(115200);
-  Serial.printf("\nESPZ %s\n", VERSAO);
-  iniciarHw();
-  iniciarInterface();
-  iniciarRede();
-}
-
-void loop() {
-  cuidarPedidos();
-  cuidarBotao();
-  cuidarRede();
-  cuidarApps();
-  cuidarBip();
-  desenharSeMudou();
-  cuidarApps();
-
+static void cuidarSerial() {
   static String linha;
   while (Serial.available()) {
     char ch = Serial.read();
     if (ch == '\n' || ch == '\r') {
       if (linha.length()) executar(linha);
       linha = "";
-    } else if (linha.length() < 900) {
+    } else if (linha.length() < 300) {
       linha += ch;
     }
   }
+}
 
-  static uint32_t tEstado = 0, tSd = 0;
-  if (millis() - tEstado >= 300) {
-    tEstado = millis();
-    enviarEstadoWeb();
-  }
-  if (millis() - tSd >= 5000) {
-    tSd = millis();
-    if (!sdOk && !appAberto()) {
-      montarSd();
-      if (sdOk) listarApps();
-    }
-  }
-  delay(1);
+// ---------------------------------------------------------------- partida e laço
+
+void setup() {
+  Serial.begin(115200);
+  Serial.printf("\nESPZ %s\n", VERSAO);
+  pinMode(PINO_BOOT, INPUT_PULLUP);
+  analogSetPinAttenuation(PINO_BATERIA, ADC_11db);
+  iniciarSessoes();
+  iniciarPet();
+  iniciarIr();
+  iniciarRede();
+  iniciarBle();
+  registrar("ESPZ %s pronto%s", VERSAO, temPin() ? "" : " (sem PIN: o primeiro app a conectar cria)");
+}
+
+void loop() {
+  cuidarSessoes();
+  cuidarRede();
+  cuidarIr();
+  cuidarPet();
+  cuidarBoot();
+  cuidarSerial();
+  delay(2);
 }
