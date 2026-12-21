@@ -50,6 +50,8 @@ void iniciarBle();
 void bleEnviar(const String &s);
 void bleFechar();
 bool bleConectado();
+void blePausar();   // desliga o BT na captura (libera a antena para o Wi-Fi)
+void bleRetomar();  // religa o BT ao fim da captura
 
 // ---- modulos: cada um responde "chamar" (ok = true e valor, ou false e erro)
 using Args = JsonArrayConst;

@@ -32,7 +32,7 @@ const Ferramentas = (() => {
 
   function iniciarCaptura(alvo) {
     const f = inicio();
-    f.captura = { alvo, rodando: true, segundos: 0, pacotes: 0, eapol: 0, resultado: null };
+    f.captura = { alvo, rodando: true, segundos: 0, pacotes: 0, doAlvo: 0, eapol: 0, resultado: null, btCaiu: false };
     render();
     chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal)
       .catch((err) => { f.captura.rodando = false; render(); showError(err); });
@@ -47,6 +47,14 @@ const Ferramentas = (() => {
   }
 
   function init() {
+    conexao.ouvir('crack', 'capturando', (d) => {
+      // O ESP vai desligar o Bluetooth para capturar em RX máximo. Avisa e marca: a próxima queda de conexão é
+      // esperada, não um erro.
+      const c = inicio().captura;
+      if (!c) return;
+      c.btVaiCair = true; c.segMax = d.segundos || 60;
+      atualizarCaptura();
+    });
     conexao.ouvir('crack', 'redes', ({ redes }) => {
       const f = inicio();
       f.varrendo = false;
@@ -170,9 +178,12 @@ const Ferramentas = (() => {
       filhos.push(note('info', `Nada capturado em ${c.segundos}s (${c.pacotes} pacotes no canal, ${c.doAlvo || 0} da sua rede, ${c.eapol} EAPOL).`),
         dica(c));
     } else {
-      filhos.push(el('p', { className: 'muted' }, `Escutando o canal ${c.alvo.canal}… ${c.segundos}s · ${c.pacotes} pacotes no canal · ${c.doAlvo || 0} da sua rede · ${c.eapol} EAPOL`),
-        dica(c),
-        note('info', 'Para pegar o handshake, o ESP escuta em RX máximo e isso PODE derrubar o Bluetooth. Tudo bem: a captura continua sozinha no aparelho. Se o app desconectar, reconecte depois — o resultado aparece aqui.'));
+      filhos.push(note('ok', [el('b', {}, 'Captura em andamento no ESP.'),
+        ` O Bluetooth foi desligado para escutar em RX máximo (uns ${c.segMax || 60}s).`]),
+        el('ol', { className: 'passos' },
+          el('li', {}, 'Agora ', el('b', {}, 'reconecte um aparelho'), ' na sua rede (desligue e ligue o Wi-Fi dele, na banda 2,4 GHz). É a reconexão que gera o handshake.'),
+          el('li', {}, 'O app vai aparecer como ', el('b', {}, 'desconectado'), ' — é esperado.'),
+          el('li', {}, 'Espere o tempo acabar e ', el('b', {}, 'reconecte o app'), ': o resultado aparece aqui.')));
     }
     box.replaceChildren(...filhos);
   }

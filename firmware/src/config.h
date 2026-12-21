@@ -32,5 +32,5 @@
 #define FILA_MAX_BYTES 16384  // mensagens recebidas esperando o loop()
 
 // ESPZcrack: captura de PMKID/handshake no modo monitor
-#define CRACK_CAPTURA_MAX_S 120 // tempo máximo de uma captura antes de desistir sozinha
+#define CRACK_CAPTURA_MAX_S 60  // tempo máximo de uma captura antes de desistir (o BT fica desligado nesse tempo)
 #define CRACK_ESSID_MAX 32      // tamanho máximo do nome da rede

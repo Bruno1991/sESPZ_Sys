@@ -11,6 +11,7 @@
 static NimBLEServer *servidor;
 static NimBLECharacteristic *tx;
 static volatile bool ligado = false;
+static bool pausado = false;  // Bluetooth desligado durante a captura do ESPZcrack (libera a antena para o Wi-Fi)
 static volatile uint16_t conexao = 0, mtu = 23;
 static String montando;  // só a tarefa do NimBLE mexe
 static bool descartando = false;
@@ -31,7 +32,7 @@ class Retornos : public NimBLEServerCallbacks {
     Serial.println("BLE: desconectou");
     ligado = false;
     fechou(CANAL_BLE);
-    NimBLEDevice::startAdvertising();
+    if (!pausado) NimBLEDevice::startAdvertising();  // não re-anuncia se é a pausa da captura
   }
   void onMTUChange(uint16_t m, ble_gap_conn_desc *) override {
     mtu = m;
@@ -94,6 +95,23 @@ void bleEnviar(const String &s) {
 
 void bleFechar() {
   if (ligado && servidor) servidor->disconnect(conexao);
+}
+
+// Desliga o Bluetooth e libera o controlador do rádio, para o Wi-Fi poder usar RX contínuo na captura do ESPZcrack.
+void blePausar() {
+  if (pausado) return;
+  pausado = true;
+  ligado = false;
+  NimBLEDevice::deinit(true);  // desconecta, para o anúncio e devolve a antena ao Wi-Fi
+  servidor = nullptr;
+  tx = nullptr;
+}
+
+// Religa o Bluetooth depois da captura (o app reconecta sozinho pelo último endereço).
+void bleRetomar() {
+  if (!pausado) return;
+  pausado = false;
+  iniciarBle();
 }
 
 void iniciarBle() {

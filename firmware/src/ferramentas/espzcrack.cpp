@@ -9,8 +9,6 @@
 // A VALIDAR NA BANCADA: a leitura dos quadros 802.11 depende do alvo; testar com uma rede do dono e ajustar.
 #include <WiFi.h>
 #include <esp_wifi.h>
-#include <soc/rtc_cntl_reg.h>
-#include <soc/soc.h>
 
 #include <string.h>
 
@@ -35,6 +33,7 @@ static volatile uint32_t doAlvo = 0;    // só os da rede alvo (passaram no filt
 static volatile uint32_t eapols = 0;
 static uint32_t capturaDesde = 0;
 static uint32_t ultimoProgresso = 0;
+static uint32_t ligarEm = 0;  // quando ligar o monitor (0 = já ligado); dá tempo do "ok" chegar antes do BT cair
 
 void redePausar(bool p);  // rede.cpp: enquanto pausada, o Wi-Fi é só da ferramenta
 
@@ -156,18 +155,12 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
   }
 }
 
-static uint32_t brownoutSalvo = 0;  // detector de queda de tensão, desligado só durante a captura
-
 static void monitorLigar(int canal) {
-  // Desassocia SEM desligar o rádio (o 1º arg de disconnect é wifioff: true pararia o esp_wifi e o monitor não
-  // receberia nada). O driver já está iniciado em modo STA (rede.cpp). WIFI_PS_NONE = RX contínuo: sem ele, o modem
-  // sleep faz o rádio cochilar e perder o handshake (poucos frames num piscar). Isso divide a antena com o BT e pode
-  // derrubar o BLE — por isso a captura é resiliente (segue sozinha e guarda o resultado). Volta ao sleep ao desligar.
-  //
-  // RX contínuo + BLE puxa picos de corrente que disparam o brownout (queda de tensão) e reiniciam a DevKit V1.
-  // Desligamos o detector só durante a captura e restauramos no fim (monitorDesligar). A captura é curta e de bancada.
-  brownoutSalvo = READ_PERI_REG(RTC_CNTL_BROWN_OUT_REG);
-  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+  // Com Wi-Fi e Bluetooth ligados juntos, o SDK EXIGE o modem sleep (antena única) e o RX fica quase morto (~1 pkt/s):
+  // não dá para pegar o handshake. Então DESLIGAMOS o Bluetooth na captura (blePausar) e aí o Wi-Fi pode ficar em RX
+  // contínuo (WIFI_PS_NONE). O controle cai, mas a captura é resiliente: segue sozinha e guarda o resultado; o BT volta
+  // em monitorDesligar e o app reconecta. Desassocia SEM desligar o rádio (disconnect(true,...) pararia o esp_wifi).
+  blePausar();
   WiFi.disconnect(false, false);
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_promiscuous(false);
@@ -182,8 +175,8 @@ static void monitorLigar(int canal) {
 static void monitorDesligar() {
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(nullptr);
-  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  // religa o modem sleep: o BLE volta a dividir a antena de boa
-  if (brownoutSalvo) WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, brownoutSalvo);  // religa o detector de queda de tensão
+  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  // volta o modem sleep antes de religar o BT
+  bleRetomar();
 }
 
 // ---------------------------------------------------------------- captura
@@ -199,6 +192,7 @@ static void progresso() {
 }
 
 static void terminar() {
+  ligarEm = 0;
   monitorDesligar();
   fase = Fase::OCIOSO;
   redePausar(false);  // a rede volta a cuidar do Wi-Fi de casa
@@ -281,9 +275,17 @@ bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro) {
     capturaDesde = ultimoProgresso = millis();
     redePausar(true);
     fase = Fase::CAPTURANDO;
-    monitorLigar(canal);
-    registrar("ESPZcrack capturando em %s (canal %d)", ssid, canal);
-    progresso();
+    // NÃO liga o monitor agora: ligar desliga o Bluetooth (RX contínuo). Primeiro deixa o "ok" e o aviso chegarem ao
+    // app; o monitor liga no próximo cuidarCrack, depois de ligarEm. Aí o BT cai e a captura segue sozinha.
+    ligarEm = millis() + 1500;
+    registrar("ESPZcrack: alvo %s (canal %d); o Bluetooth vai cair para capturar", ssid, canal);
+    {
+      JsonDocument j;
+      j["ssid"] = alvoSsid;
+      j["canal"] = alvoCanal;
+      j["segundos"] = CRACK_CAPTURA_MAX_S;
+      evento("crack", "capturando", j);
+    }
     valor["ok"] = true;
     return true;
   }
@@ -306,6 +308,13 @@ void cuidarCrack() {
     fase = Fase::OCIOSO;
     redePausar(false);
   } else if (fase == Fase::CAPTURANDO) {
+    if (ligarEm) {  // hora de ligar o monitor (desliga o BT e começa o RX contínuo), já com o "ok" entregue
+      if ((int32_t)(millis() - ligarEm) < 0) return;
+      ligarEm = 0;
+      monitorLigar(alvoCanal);
+      capturaDesde = ultimoProgresso = millis();  // conta o tempo a partir daqui
+      return;
+    }
     if (achouPmkid) return resultado();
     if ((millis() - capturaDesde) / 1000 >= CRACK_CAPTURA_MAX_S) return resultado();
     if (millis() - ultimoProgresso > 1000) { ultimoProgresso = millis(); progresso(); }
