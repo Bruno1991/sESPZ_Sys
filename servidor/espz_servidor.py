@@ -411,12 +411,14 @@ class Hashcat:
             out = os.path.join(d, "achado.txt")
             with open(hcfile, "w", encoding="utf-8") as f:
                 f.write(hc_texto.strip() + "\n")
+            self._seq += 1
+            jid = f"{int(time.time() * 1000)}-{self._seq}"
             cmd = [self.exe, "-m", "22000", hcfile, self.rockyou, "--potfile-disable",
+                   "--session", f"espz_{jid}",
                    "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
             if self.rule and os.path.isfile(self.rule):
                 cmd[4:4] = ["-r", self.rule]  # insere a regra logo após a wordlist
-            self._seq += 1
-            job = {"id": f"{int(time.time() * 1000)}-{self._seq}", "estado": "rodando", "saida": [],
+            job = {"id": jid, "estado": "rodando", "saida": [],
                    "achou": [], "dir": d, "out": out, "ini": time.time(), "proc": None}
             with self.lock:
                 self.job = job
@@ -460,7 +462,7 @@ class Hashcat:
                         proc.stdout.close()
                     except Exception:
                         pass
-                proc.wait()
+                rc = proc.wait()
 
             achou = []
             try:
@@ -475,7 +477,12 @@ class Hashcat:
             with self.lock:
                 job["achou"] = achou
                 if job["estado"] != "parado":
-                    job["estado"] = "achou" if achou else "nao"
+                    if achou:
+                        job["estado"] = "achou"
+                    elif rc not in (0, 1):
+                        job["estado"] = "erro"
+                    else:
+                        job["estado"] = "nao"
         except Exception as e:
             with self.lock:
                 job["saida"].append("erro ao rodar o hashcat: " + str(e))
