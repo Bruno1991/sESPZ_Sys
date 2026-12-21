@@ -1,10 +1,13 @@
 // ESPZcrack (Rede Wi-Fi): varredura de redes e captura de PMKID no modo monitor (promíscuo) do ESP32. Roda nativo:
 // o telefone só escolhe o alvo e guarda o hc22000; a quebra é feita no PC/celular (hashcat). Estudo da própria rede.
 //
-// v1 — captura PASSIVA de PMKID. Põe o ESP no canal do alvo em modo monitor e escuta os quadros EAPOL. Quando um
-// aparelho se conecta à rede alvo (conecte o seu para disparar), o ponto de acesso manda a mensagem 1 do handshake,
-// que costuma trazer o PMKID (RSN PMKID KDE). Dali sai o hc22000 (formato WPA*01 do hashcat). Enquanto captura, o ESP
-// sai do Wi-Fi de casa (redePausar), então o controle é pelo Bluetooth. Sem deauth (injeção exige lib modificada).
+// Captura PASSIVA. Põe o ESP no canal do alvo em modo monitor e escuta os quadros EAPOL. Quando um aparelho se
+// conecta à rede alvo (conecte o seu para disparar), o ponto de acesso manda a mensagem 1 (M1) e o aparelho a
+// mensagem 2 (M2) do 4-way handshake. Dali saem dois materiais para o hashcat (formato hc22000):
+//   - PMKID (WPA*01): o RSN PMKID KDE que o M1 costuma trazer; depende do roteador mandar.
+//   - Handshake (WPA*02): ANonce do M1 + SNonce/MIC/quadro EAPOL do M2; funciona em qualquer reconexão WPA2.
+// Pega os dois quando dá. Enquanto captura, o ESP sai do Wi-Fi de casa (redePausar) e o Bluetooth é desligado
+// (o controle fica pela USB ou a captura segue sozinha). Sem deauth (injeção exige lib modificada).
 //
 // A VALIDAR NA BANCADA: a leitura dos quadros 802.11 depende do alvo; testar com uma rede do dono e ajustar.
 #include <WiFi.h>
@@ -28,6 +31,16 @@ static int alvoCanal = 0;
 static volatile bool achouPmkid = false;
 static uint8_t pmkid[16];
 static uint8_t staMac[6];
+// Handshake completo (WPA*02): ANonce vem do M1, o resto (SNonce/MIC/quadro EAPOL) vem do M2.
+static volatile bool achouHandshake = false;
+static volatile bool temM1 = false;
+static uint8_t hsAnonce[32];   // ANonce do M1
+static uint8_t hsStaM1[6];     // estação do M1 (o M2 tem que bater)
+static uint8_t hsMic[16];      // MIC do M2
+static uint8_t hsSta[6];       // estação do M2
+static uint8_t hsEapol[256];   // quadro EAPOL do M2 com o MIC zerado
+static volatile int hsEapolLen = 0;
+static uint32_t pmkidEm = 0;   // quando achou o PMKID (dá uma folga esperando o M2)
 static volatile uint32_t pacotes = 0;   // todos os quadros de dados do canal (qualquer rede)
 static volatile uint32_t doAlvo = 0;    // só os da rede alvo (passaram no filtro de BSSID)
 static volatile uint32_t eapols = 0;
@@ -102,9 +115,11 @@ static void mandarVarredura() {
 
 // ---------------------------------------------------------------- modo monitor
 
-// Roda na tarefa do Wi-Fi: só olha o quadro, extrai o PMKID e marca. Nada de registrar()/alocar aqui.
+// Roda na tarefa do Wi-Fi: só olha o quadro, extrai o material e marca. Nada de registrar()/alocar aqui.
+// Campos do EAPOL-Key (a partir de `key`): descType(1) keyInfo(2) keyLen(2) replay(8) nonce(32) iv(16) rsc(8)
+// id(8) mic(16) keyDataLen(2) keyData(...). Logo: nonce em key+13, MIC em key+77, keyDataLen em key+93.
 static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
-  if (fase != Fase::CAPTURANDO || achouPmkid || tipo != WIFI_PKT_DATA) return;
+  if (fase != Fase::CAPTURANDO || achouHandshake || tipo != WIFI_PKT_DATA) return;
   const wifi_promiscuous_pkt_t *pkt = (const wifi_promiscuous_pkt_t *)buf;
   const uint8_t *p = pkt->payload;
   int len = pkt->rx_ctrl.sig_len;
@@ -119,8 +134,8 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
 
   const uint8_t *a1 = p + 4, *a2 = p + 10, *a3 = p + 16;
   const uint8_t *bssid, *sta;
-  if (fromDS && !toDS) { bssid = a2; sta = a1; }       // AP -> estação (mensagem 1 vem assim)
-  else if (!fromDS && toDS) { bssid = a1; sta = a2; }  // estação -> AP
+  if (fromDS && !toDS) { bssid = a2; sta = a1; }       // AP -> estação (M1 e M3 vêm assim)
+  else if (!fromDS && toDS) { bssid = a1; sta = a2; }  // estação -> AP (M2 e M4 vêm assim)
   else { bssid = a3; sta = a1; }
   if (memcmp(bssid, alvoBssid, 6) != 0) return;        // não é da rede alvo
   doAlvo++;
@@ -133,25 +148,56 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
   const uint8_t *eapol = p + hdr + 8;             // version(1) type(1) length(2)
   if (len < (int)(eapol - p) + 4 || eapol[1] != 3) return;  // type 3 = EAPOL-Key
   const uint8_t *key = eapol + 4;
-  // Campos fixos do EAPOL-Key até o tamanho do key data:
-  // descType(1)+keyInfo(2)+keyLen(2)+replay(8)+nonce(32)+iv(16)+rsc(8)+id(8)+mic(16) = 93, depois keyDataLen(2)
-  const int POS_KDL = 93;
-  if (len < (int)(key - p) + POS_KDL + 2) return;
-  int kdl = (key[POS_KDL] << 8) | key[POS_KDL + 1];
-  const uint8_t *kd = key + POS_KDL + 2;
-  if (len < (int)(kd - p) + kdl) return;
+  if (len < (int)(key - p) + 95) return;          // precisa até o keyDataLen (key+93..94)
+  uint16_t keyInfo = (key[1] << 8) | key[2];
+  bool kMic = keyInfo & 0x0100;     // MIC presente
+  bool kAck = keyInfo & 0x0080;     // Key ACK
+  bool kSecure = keyInfo & 0x0200;  // Secure
+  const uint8_t *nonce = key + 13;
 
-  // Procura o KDE RSN PMKID: DD <tam> 00 0F AC 04 <16 bytes>
-  for (int i = 0; i + 22 <= kdl;) {
-    if (kd[i] == 0xDD && kd[i + 1] >= 0x14 &&
-        kd[i + 2] == 0x00 && kd[i + 3] == 0x0F && kd[i + 4] == 0xAC && kd[i + 5] == 0x04) {
-      memcpy(pmkid, kd + i + 6, 16);
-      memcpy(staMac, sta, 6);
-      achouPmkid = true;
-      return;
+  // M1 (AP -> estação, ACK sem MIC): guarda o ANonce e procura o PMKID no key data.
+  if (kAck && !kMic) {
+    memcpy(hsAnonce, nonce, 32);
+    memcpy(hsStaM1, sta, 6);
+    temM1 = true;
+    if (!achouPmkid) {
+      int kdl = (key[93] << 8) | key[94];
+      const uint8_t *kd = key + 95;
+      if (len >= (int)(kd - p) + kdl) {
+        for (int i = 0; i + 22 <= kdl;) {
+          if (kd[i] == 0xDD && kd[i + 1] >= 0x14 &&
+              kd[i + 2] == 0x00 && kd[i + 3] == 0x0F && kd[i + 4] == 0xAC && kd[i + 5] == 0x04) {
+            // Vários roteadores mandam o KDE com o PMKID ZERADO (sem cache PMKSA): não quebra, então ignora.
+            bool zero = true;
+            for (int z = 0; z < 16; z++)
+              if (kd[i + 6 + z]) { zero = false; break; }
+            if (!zero) {
+              memcpy(pmkid, kd + i + 6, 16);
+              memcpy(staMac, sta, 6);
+              achouPmkid = true;
+              pmkidEm = millis();
+            }
+            break;
+          }
+          if (kd[i] == 0xDD) i += 2 + kd[i + 1];
+          else i++;
+        }
+      }
     }
-    if (kd[i] == 0xDD) i += 2 + kd[i + 1];
-    else i++;
+    return;
+  }
+
+  // M2 (estação -> AP, MIC sem ACK e sem Secure): com o ANonce do M1, monta o handshake completo (WPA*02).
+  if (kMic && !kAck && !kSecure && temM1 && memcmp(sta, hsStaM1, 6) == 0) {
+    int eapolLen = 4 + ((eapol[2] << 8) | eapol[3]);  // 1x header (4) + corpo EAPOL-Key
+    if (eapolLen < 95 || eapolLen > (int)sizeof hsEapol) return;
+    if (len < (int)(eapol - p) + eapolLen) return;
+    memcpy(hsEapol, eapol, eapolLen);
+    memset(hsEapol + 81, 0, 16);   // o MIC (offset 4+77) vai zerado no quadro, como o hashcat exige
+    hsEapolLen = eapolLen;
+    memcpy(hsMic, key + 77, 16);
+    memcpy(hsSta, sta, 6);
+    achouHandshake = true;
   }
 }
 
@@ -201,16 +247,32 @@ static void terminar() {
 // Monta os dados do resultado a partir do estado atual (que persiste depois de terminar a captura). Usado tanto no
 // fim da captura quanto para reenviar a quem reconecta.
 static void montarResultado(JsonDocument &j) {
-  j["capturou"] = achouPmkid;
-  if (achouPmkid) {
-    char ph[33], ah[13], sh[13], eh[CRACK_ESSID_MAX * 2 + 1];
-    hexDe(pmkid, 16, ph);
+  bool algo = achouPmkid || achouHandshake;
+  j["capturou"] = algo;
+  if (algo) {
+    char ah[13], eh[CRACK_ESSID_MAX * 2 + 1];
     hexDe(alvoBssid, 6, ah);
-    hexDe(staMac, 6, sh);
     hexDe((const uint8_t *)alvoSsid, strlen(alvoSsid), eh);
-    // hashcat 22000, categoria 01 (PMKID): WPA*01*<pmkid>*<ap>*<sta>*<essid>***
-    j["tipo"] = "pmkid";
-    j["hc22000"] = String("WPA*01*") + ph + "*" + ah + "*" + sh + "*" + eh + "***";
+    String hc;
+    if (achouPmkid) {
+      // hashcat 22000, categoria 01 (PMKID): WPA*01*<pmkid>*<ap>*<sta>*<essid>***
+      char ph[33], sh[13];
+      hexDe(pmkid, 16, ph);
+      hexDe(staMac, 6, sh);
+      hc = String("WPA*01*") + ph + "*" + ah + "*" + sh + "*" + eh + "***";
+    }
+    if (achouHandshake) {
+      // categoria 02 (handshake): WPA*02*<mic>*<ap>*<sta>*<essid>*<anonce>*<eapol M2 c/ MIC zerado>*00
+      char mh[33], sh[13], anh[65], eph[sizeof hsEapol * 2 + 1];
+      hexDe(hsMic, 16, mh);
+      hexDe(hsSta, 6, sh);
+      hexDe(hsAnonce, 32, anh);
+      hexDe(hsEapol, hsEapolLen, eph);
+      if (hc.length()) hc += "\n";
+      hc += String("WPA*02*") + mh + "*" + ah + "*" + sh + "*" + eh + "*" + anh + "*" + eph + "*00";
+    }
+    j["tipo"] = achouPmkid && achouHandshake ? "pmkid+handshake" : (achouHandshake ? "handshake" : "pmkid");
+    j["hc22000"] = hc;
     j["rede"] = alvoSsid;
   }
   j["pacotes"] = pacotes;
@@ -270,6 +332,10 @@ bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro) {
     strlcpy(alvoSsid, ssid, sizeof alvoSsid);
     alvoCanal = canal;
     achouPmkid = false;
+    achouHandshake = false;
+    temM1 = false;
+    hsEapolLen = 0;
+    pmkidEm = 0;
     temResultado = false;
     pacotes = doAlvo = eapols = 0;
     capturaDesde = ultimoProgresso = millis();
@@ -315,7 +381,9 @@ void cuidarCrack() {
       capturaDesde = ultimoProgresso = millis();  // conta o tempo a partir daqui
       return;
     }
-    if (achouPmkid) return resultado();
+    if (achouHandshake) return resultado();  // handshake completo (já pega o PMKID junto, se veio no M1)
+    // Pegou o PMKID mas o M2 não veio em 4 s: entrega só o PMKID (não segura os 60 s à toa).
+    if (achouPmkid && pmkidEm && millis() - pmkidEm > 4000) return resultado();
     if ((millis() - capturaDesde) / 1000 >= CRACK_CAPTURA_MAX_S) return resultado();
     if (millis() - ultimoProgresso > 1000) { ultimoProgresso = millis(); progresso(); }
   }

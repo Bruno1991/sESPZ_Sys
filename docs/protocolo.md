@@ -95,7 +95,7 @@ entrada e a captura do ESPZcrack para.
 ← {"t":"evento","mod":"crack","nome":"redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
 ← {"t":"evento","mod":"crack","nome":"capturando","dados":{"ssid":"Casa","canal":6,"segundos":60}}   o BT vai cair já já
 ← {"t":"evento","mod":"crack","nome":"progresso","dados":{"pacotes":312,"doAlvo":40,"eapol":2,"segundos":18,"rodando":true}}
-← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"pmkid","hc22000":"WPA*01*...","rede":"Casa","pacotes":420}}
+← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","rede":"Casa","pacotes":420,"doAlvo":420,"eapol":2}}
 ← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
 ← {"t":"log","linha":"12s Wi-Fi conectado: http://10.9.21.14"}
 ```
@@ -110,9 +110,11 @@ real, nada de material de captura fica gravado no aparelho. Categorias atuais: *
   - `scan`: lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta) no evento `crack/redes`. Reaproveita
     a varredura para escolher o alvo.
   - `capturar` (`ssid, bssid, canal`): entra em modo monitor (promíscuo) no canal do alvo e captura passivamente o
-    **PMKID** do primeiro quadro EAPOL. Vai avisando `crack/progresso` (pacotes, doAlvo, eapol, segundos) e, ao pegar,
-    manda `crack/resultado` com o `hc22000` (formato hashcat `WPA*01*...`) para quebrar no PC (`hashcat -m 22000`) ou
-    no A23. **Desliga o Bluetooth durante a captura:** com Wi-Fi e BT juntos o SDK obriga o modem sleep e o RX fica
+    handshake dos quadros EAPOL. Pega os dois materiais que servem ao hashcat, conforme vêm: o **PMKID** (M1, `WPA*01`;
+    PMKID zerado é ignorado) e o **handshake completo** (M1 ANonce + M2 SNonce/MIC, `WPA*02`). Vai avisando
+    `crack/progresso` (pacotes, doAlvo, eapol, segundos) e, ao pegar, manda `crack/resultado` com `tipo`
+    (`pmkid`, `handshake` ou `pmkid+handshake`) e o `hc22000` (uma ou duas linhas) para quebrar no PC
+    (`hashcat -m 22000`) ou no A23. **Desliga o Bluetooth durante a captura:** com Wi-Fi e BT juntos o SDK obriga o modem sleep e o RX fica
     quase morto (~1 pacote/s), perdendo o handshake; sem BT o Wi-Fi fica em RX contínuo e pega o handshake. Por isso a
     captura avisa antes (`crack/capturando`), roda **sozinha** por até `CRACK_CAPTURA_MAX_S` mesmo com o app caído, e
     guarda o resultado; o BT volta ao terminar e o resultado é reenviado a quem reconectar. O handshake só aparece

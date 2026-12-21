@@ -45,11 +45,11 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - `sessao.cpp`: sessões, PIN, despacho de `chamar` e eventos. Tudo roda na tarefa do `loop()`.
   - `rede.cpp`: Wi-Fi, só cliente. As tarefas `async_tcp` (WebSocket) e NimBLE (`ble.cpp`) só chamam
     `chegou`/`abriu`/`fechou`, que põem itens em filas.
-  - Suíte em `firmware/src/ferramentas/`: `espzcrack.cpp` (Rede Wi-Fi: varredura + captura de PMKID em modo
+  - Suíte em `firmware/src/ferramentas/`: `espzcrack.cpp` (Rede Wi-Fi: varredura + captura de handshake em modo
     promíscuo), `pinos.cpp`, e `suite.cpp` (o catálogo, fonte da verdade lida por `sistema.catalogo`). `sistema`
     fica em `sessao.cpp`. `build_flags` tem `-Isrc` para os módulos da subpasta acharem `sistema.h`/`config.h`. O
-    ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura passivamente o
-    primeiro EAPOL com PMKID.
+    ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura passivamente os
+    quadros EAPOL: PMKID do M1 (`WPA*01`, PMKID zerado é ignorado) e handshake completo M1+M2 (`WPA*02`).
 - **Página** (`web/`):
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.

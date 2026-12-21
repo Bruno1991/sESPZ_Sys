@@ -78,9 +78,15 @@ const Ferramentas = (() => {
       }
       c.rodando = false; c.resultado = d;
       render();
-      balloon(d.capturou ? 'PMKID capturado! Exporte o hc22000 e quebre no PC.' : `Nada capturado (${d.pacotes} pacotes).`,
+      balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 e quebre no PC.` : `Nada capturado (${d.pacotes} pacotes).`,
         d.capturou ? 'ok' : 'info', 9000);
     });
+  }
+
+  function rotuloCaptura(tipo) {
+    if (tipo === 'handshake') return 'Handshake capturado!';
+    if (tipo === 'pmkid+handshake') return 'PMKID + handshake capturados!';
+    return 'PMKID capturado!';
   }
 
   // ---- telas ----
@@ -169,7 +175,7 @@ const Ferramentas = (() => {
     const filhos = [el('p', {}, 'Rede: ', el('b', {}, alvoNome), ` · canal ${c.alvo.canal}`)];
     const r = c.resultado;
     if (r && r.capturou) {
-      filhos.push(note('ok', [el('b', {}, 'PMKID capturado!'), ' Linha hc22000 (formato do hashcat):']),
+      filhos.push(note('ok', [el('b', {}, rotuloCaptura(r.tipo)), ' Linha(s) hc22000 (formato do hashcat):']),
         el('pre', { id: 'hc', className: 'hc' }, r.hc22000),
         el('div', { className: 'buttons' },
           button('Salvar .hc22000', () => baixarTexto(`${c.alvo.ssid.replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, r.hc22000), { ico: 'disk' })),
