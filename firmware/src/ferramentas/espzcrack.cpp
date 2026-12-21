@@ -149,7 +149,11 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
 }
 
 static void monitorLigar(int canal) {
-  WiFi.disconnect(true, false);
+  // Desassocia SEM desligar o rádio (o 1º arg de disconnect é wifioff: true pararia o esp_wifi e o monitor não
+  // receberia nada). O driver já está iniciado em modo STA (rede.cpp). Modem sleep desligado: no monitor ele faria
+  // o rádio cochilar e perder os quadros EAPOL (volta a ligar em monitorDesligar).
+  WiFi.disconnect(false, false);
+  esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_promiscuous(false);
   wifi_promiscuous_filter_t filtro = {};
   filtro.filter_mask = WIFI_PROMIS_FILTER_MASK_DATA;
@@ -162,6 +166,7 @@ static void monitorLigar(int canal) {
 static void monitorDesligar() {
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(nullptr);
+  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  // religa o modem sleep (antena dividida com o Bluetooth)
 }
 
 // ---------------------------------------------------------------- captura
