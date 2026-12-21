@@ -13,6 +13,8 @@ Bluetooth. Serve para usar o ESPZ no computador e, principalmente, para não per
   protocolo inteiro (ver [`docs/protocolo.md`](../docs/protocolo.md)).
 - Guarda **todo o tráfego** (ida e volta) e os **erros de JavaScript** da página num banco SQLite
   (`servidor/espz_log.sqlite`, fora do git), para caçar bugs no app. Veja em `http://localhost:8765/logs`.
+- Tem a ferramenta **testar .hc22000** em `http://localhost:8765/crack`: cola as linhas `WPA*01`/`WPA*02` que o
+  ESPZcrack capturou e roda o **hashcat** (rockyou.txt + best64.rule) na GPU; mostra o andamento e a senha, se achar.
 
 Só usa a biblioteca padrão do Python + `pyserial` (já instalado no `.venv` do projeto). O WebSocket é implementado
 à mão (RFC 6455 mínimo) para reaproveitar a página `web/` sem alterá-la — a captura de erros de JS é injetada só
@@ -30,4 +32,24 @@ Abra `http://localhost:8765` no navegador, crie/entre com o PIN como no app. O l
 
 > A COM3 tem que ser o CP2102 (`VID_10C4`) — o celular Samsung também cria uma porta COM. Confira com
 > `.venv/Scripts/python -m serial.tools.list_ports -v`. Pare o servidor (Ctrl+C) antes de gravar o firmware: ele
-> segura a porta.
+> segura a porta. Sem o ESP plugado o servidor sobe mesmo assim (só `/crack` e `/logs`).
+
+## Testar .hc22000 (hashcat)
+
+A página `/crack` precisa do **hashcat**, da **rockyou.txt** e da **best64.rule** (esta vem com o hashcat). O
+servidor acha o `hashcat.exe` pelo `PATH`, por `C:\dev\hashcat*\hashcat.exe` ou pela variável `HASHCAT`, e procura a
+rockyou em `servidor/wordlists/rockyou.txt` (fora do git). Para montar:
+
+```bash
+# hashcat (portátil): baixe de https://hashcat.net/files/hashcat-6.2.6.7z e extraia em C:\dev
+#   o bsdtar do Windows abre .7z:  C:/Windows/System32/tar.exe -xf hashcat-6.2.6.7z -C C:/dev
+# rockyou.txt:
+mkdir -p servidor/wordlists
+curl -L -o servidor/wordlists/rockyou.txt \
+  https://github.com/brannondorsey/naive-hashcat/releases/download/data/rockyou.txt
+```
+
+Caminhos podem ser passados à mão: `--hashcat C:/dev/hashcat-6.2.6/hashcat.exe --rockyou ... --rule ...`. Um
+trabalho por vez (a GPU é uma só); o botão **Parar** interrompe. O material (hc22000/senha) **não** vai para o banco
+de log. A quebra WPA2 é lenta (PBKDF2): rockyou sozinha leva segundos na RTX 3060, com best64 (×77) pode levar
+dezenas de minutos. **Só em redes suas** — é estudo autorizado.

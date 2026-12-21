@@ -9,18 +9,24 @@ navegador. O transporte serial do firmware (CANAL_SERIAL) fala o protocolo intei
 Guarda todo o tráfego e os erros de JavaScript da página num banco SQLite (espz_log.sqlite) para caçar bugs no app.
 Veja os logs em http://localhost:8765/logs.
 
+Também tem uma ferramenta para testar os .hc22000 do ESPZcrack com hashcat (rockyou.txt + best64.rule) em
+http://localhost:8765/crack — só na própria rede, é estudo autorizado.
+
 Só stdlib + pyserial (já no .venv do projeto). Uso:
     .venv/Scripts/python servidor/espz_servidor.py [--porta-com COM3] [--http 8765] [--baud 115200]
 """
 import argparse
 import base64
+import glob
 import hashlib
 import json
 import os
 import socket
 import sqlite3
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -34,6 +40,7 @@ except ImportError:
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.normpath(os.path.join(RAIZ, "..", "web"))
 BANCO = os.path.join(RAIZ, "espz_log.sqlite")
+ROCKYOU = os.path.join(RAIZ, "wordlists", "rockyou.txt")
 GUID_WS = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
 
 MIME = {
@@ -93,6 +100,8 @@ class Ponte:
 
     def para_esp(self, linha):
         """Manda uma linha JSON ao ESP pela serial."""
+        if not self.ser:
+            return
         with self.serial_lock:
             try:
                 self.ser.write((linha + "\n").encode("utf-8"))
@@ -218,11 +227,117 @@ def ws_ler_frame(rfile):
     return opcode, carga
 
 
+# ---------------------------------------------------------------- hashcat: testar os .hc22000
+def achar_hashcat():
+    """hashcat.exe: PATH, C:\\dev\\hashcat*, ou variável HASHCAT."""
+    import shutil
+    env = os.environ.get("HASHCAT")
+    if env and os.path.isfile(env):
+        return env
+    no_path = shutil.which("hashcat") or shutil.which("hashcat.exe")
+    if no_path:
+        return no_path
+    for p in sorted(glob.glob("C:/dev/hashcat*/hashcat.exe"), reverse=True):
+        return p
+    return None
+
+
+class Hashcat:
+    """Roda um ataque de dicionário (rockyou + best64) sobre um .hc22000, um trabalho por vez (a GPU é uma só)."""
+
+    def __init__(self, exe, rockyou, rule):
+        self.exe = exe
+        self.rockyou = rockyou
+        self.rule = rule
+        self.lock = threading.Lock()
+        self.job = None  # dict do trabalho atual
+
+    def disponivel(self):
+        return bool(self.exe) and os.path.isfile(self.exe) and os.path.isfile(self.rockyou)
+
+    def faltando(self):
+        f = []
+        if not self.exe or not os.path.isfile(self.exe or ""): f.append("hashcat.exe")
+        if not os.path.isfile(self.rockyou): f.append("rockyou.txt")
+        if self.rule and not os.path.isfile(self.rule): f.append("best64.rule")
+        return f
+
+    def rodar(self, hc_texto):
+        with self.lock:
+            if self.job and self.job["estado"] == "rodando":
+                self._parar()
+            d = tempfile.mkdtemp(prefix="espzcrack_")
+            hcfile = os.path.join(d, "alvo.hc22000")
+            out = os.path.join(d, "achado.txt")
+            with open(hcfile, "w", encoding="utf-8") as f:
+                f.write(hc_texto.strip() + "\n")
+            cmd = [self.exe, "-m", "22000", hcfile, self.rockyou, "--potfile-disable",
+                   "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
+            if self.rule and os.path.isfile(self.rule):
+                cmd[4:4] = ["-r", self.rule]  # insere a regra logo após a wordlist
+            job = {"id": str(int(time.time() * 1000)), "estado": "rodando", "saida": [],
+                   "achou": [], "dir": d, "out": out, "ini": time.time(), "proc": None}
+            self.job = job
+            threading.Thread(target=self._exec, args=(cmd, job), daemon=True).start()
+            return job["id"]
+
+    def _exec(self, cmd, job):
+        flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: sem janela de console
+        try:
+            proc = subprocess.Popen(cmd, cwd=os.path.dirname(self.exe) or None, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1, creationflags=flags)
+            job["proc"] = proc
+            for linha in proc.stdout:
+                linha = linha.rstrip()
+                if linha:
+                    job["saida"].append(linha)
+                    if len(job["saida"]) > 300:
+                        del job["saida"][:-300]
+            proc.wait()
+        except Exception as e:
+            job["saida"].append("erro ao rodar o hashcat: " + str(e))
+            job["estado"] = "erro"
+            return
+        achou = []
+        try:
+            if os.path.isfile(job["out"]):
+                with open(job["out"], encoding="utf-8", errors="replace") as f:
+                    for ln in f:
+                        ln = ln.rstrip("\n")
+                        if ln:
+                            achou.append(ln)
+        except Exception:
+            pass
+        job["achou"] = achou
+        if job["estado"] != "parado":
+            job["estado"] = "achou" if achou else "nao"
+
+    def _parar(self):
+        j = self.job
+        if j and j.get("proc"):
+            try: j["proc"].terminate()
+            except Exception: pass
+        if j:
+            j["estado"] = "parado"
+
+    def parar(self):
+        with self.lock:
+            self._parar()
+
+    def status(self, jid):
+        j = self.job
+        if not j or j["id"] != jid:
+            return {"estado": "desconhecido"}
+        return {"id": j["id"], "estado": j["estado"], "achou": j["achou"],
+                "saida": j["saida"][-22:], "segundos": int(time.time() - j["ini"])}
+
+
 # ---------------------------------------------------------------- servidor HTTP + WebSocket
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     ponte = None
     log = None
+    hc = None
 
     def log_message(self, *a):
         pass  # silêncio: o tráfego útil vai para o banco
@@ -233,6 +348,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(corpo)))
         self.end_headers()
         self.wfile.write(corpo)
+
+    def _json(self, obj, codigo=200):
+        self._enviar(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                     "application/json; charset=utf-8", codigo)
 
     def do_GET(self):
         caminho = self.path.split("?", 1)[0]
@@ -247,6 +366,11 @@ class Handler(BaseHTTPRequestHandler):
                      for r in self.log.recentes(500)]
             return self._enviar(json.dumps(dados, ensure_ascii=False).encode("utf-8"),
                                 "application/json; charset=utf-8")
+        if caminho == "/crack":
+            return self._enviar(self._pagina_crack(), "text/html; charset=utf-8")
+        if caminho == "/crack/status":
+            jid = (self.path.split("id=", 1)[1] if "id=" in self.path else "")
+            return self._json(self.hc.status(jid))
         return self._arquivo(caminho)
 
     def do_POST(self):
@@ -260,6 +384,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self._enviar(b"ok", "text/plain")
+        if caminho == "/crack/run":
+            if not self.hc.disponivel():
+                return self._json({"erro": "hashcat/rockyou faltando: " + ", ".join(self.hc.faltando())}, 503)
+            n = int(self.headers.get("Content-Length") or 0)
+            corpo = self.rfile.read(n) if n else b""
+            try:
+                hc = json.loads(corpo).get("hc", "")
+            except Exception:
+                hc = ""
+            if "WPA*" not in hc:
+                return self._json({"erro": "cole as linhas WPA*01/WPA*02 do .hc22000"}, 400)
+            return self._json({"id": self.hc.rodar(hc)})
+        if caminho == "/crack/parar":
+            self.hc.parar()
+            return self._json({"ok": True})
         self.send_error(404)
 
     def _arquivo(self, caminho):
@@ -321,14 +460,70 @@ class Handler(BaseHTTPRequestHandler):
         html.append("</table>")
         return "".join(html).encode("utf-8")
 
+    def _pagina_crack(self):
+        aviso = ("" if self.hc.disponivel()
+                 else "<p class=erro>Falta: " + ", ".join(self.hc.faltando()) + " — veja servidor/README.md.</p>")
+        rock = os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt"
+        pag = r"""<!doctype html><html lang=pt-br><meta charset=utf-8>
+<title>ESPZ — testar .hc22000</title>
+<style>
+ body{font:14px system-ui;background:#0f1115;color:#dde;margin:0;padding:16px;max-width:900px}
+ h1{font-size:18px}a{color:#8cf}code{color:#9cf}
+ textarea{width:100%;height:110px;background:#000;color:#8f8;border:1px solid #333;font:12px monospace;padding:8px;box-sizing:border-box}
+ button{font:14px system-ui;padding:8px 16px;margin:8px 8px 8px 0;cursor:pointer}
+ pre{background:#000;color:#bbb;padding:10px;border:1px solid #333;overflow:auto;white-space:pre-wrap;font:12px monospace;max-height:320px}
+ .ok{color:#6f6;font-weight:bold;font-size:16px}.erro{color:#f77}.muted{color:#999}
+ .senha{background:#102a10;border:1px solid #4a4;padding:10px;margin:4px 0;font:18px monospace;color:#9f9}
+</style>
+<h1>Testar .hc22000 — hashcat <span class=muted>(__ROCK__ + best64.rule)</span></h1>
+<p class=muted><a href="/">app</a> · <a href="/logs">logs</a> · só na SUA rede (estudo autorizado)</p>
+__AVISO__
+<p>Cole as linhas <code>WPA*01*…</code> / <code>WPA*02*…</code> do .hc22000 do ESPZcrack:</p>
+<textarea id=hc placeholder="WPA*02*..."></textarea>
+<div><button id=go>Testar senha</button><button id=stop disabled>Parar</button><span id=est class=muted></span></div>
+<div id=res></div>
+<pre id=out class=muted>—</pre>
+<script>
+const $=id=>document.getElementById(id); let jid=null, timer=null;
+async function run(){
+  const hc=$('hc').value.trim();
+  if(!hc){$('est').textContent='cole o hc22000';return;}
+  $('res').innerHTML=''; $('out').textContent='iniciando…';
+  const r=await fetch('/crack/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hc})});
+  const j=await r.json();
+  if(j.erro){$('est').innerHTML='<span class=erro>'+j.erro+'</span>';return;}
+  jid=j.id; $('go').disabled=true; $('stop').disabled=false;
+  timer=setInterval(poll,2000); poll();
+}
+async function poll(){
+  if(!jid)return;
+  const j=await (await fetch('/crack/status?id='+jid)).json();
+  $('est').textContent=j.estado+' · '+(j.segundos||0)+'s';
+  if(j.saida)$('out').textContent=j.saida.join('\n');
+  if(['achou','nao','erro','parado'].includes(j.estado)){
+    clearInterval(timer); $('go').disabled=false; $('stop').disabled=true;
+    if(j.estado==='achou')$('res').innerHTML='<p class=ok>Senha encontrada:</p>'+j.achou.map(s=>'<div class=senha>'+s.replace(/[&<]/g,c=>c=='&'?'&amp;':'&lt;')+'</div>').join('');
+    else if(j.estado==='nao')$('res').innerHTML='<p class=erro>Não achou na rockyou+best64.</p>';
+    else if(j.estado==='parado')$('res').innerHTML='<p class=muted>Parado.</p>';
+  }
+}
+$('go').onclick=run;
+$('stop').onclick=async()=>{await fetch('/crack/parar',{method:'POST'});};
+</script></html>"""
+        return pag.replace("__ROCK__", rock).replace("__AVISO__", aviso).encode("utf-8")
+
 
 def main():
     ap = argparse.ArgumentParser(description="Servidor do ESPZ no PC (USB serial).")
     ap.add_argument("--porta-com", default="COM3")
     ap.add_argument("--http", type=int, default=8765)
     ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--hashcat", default=None, help="caminho do hashcat.exe (padrão: PATH ou C:\\dev\\hashcat*)")
+    ap.add_argument("--rockyou", default=ROCKYOU)
+    ap.add_argument("--rule", default=None, help="caminho do best64.rule (padrão: rules/best64.rule do hashcat)")
     args = ap.parse_args()
 
+    ser = None
     try:
         # dtr/rts False: abrir a serial não reinicia o ESP (preserva a sessão/estado).
         ser = serial.Serial()
@@ -339,17 +534,26 @@ def main():
         ser.timeout = 0.2
         ser.open()
     except Exception as e:
-        sys.exit(f"não abri {args.porta_com}: {e}")
+        ser = None
+        print(f"aviso: não abri {args.porta_com} ({e}). Sigo só com /crack e /logs (sem o ESP).")
 
     log = Log(BANCO)
     ponte = Ponte(ser, log)
-    threading.Thread(target=ponte.ler_serial, daemon=True).start()
+    if ser:
+        threading.Thread(target=ponte.ler_serial, daemon=True).start()
+
+    exe = args.hashcat or achar_hashcat()
+    rule = args.rule or (os.path.join(os.path.dirname(exe), "rules", "best64.rule") if exe else None)
+    hc = Hashcat(exe, args.rockyou, rule)
 
     Handler.ponte = ponte
     Handler.log = log
+    Handler.hc = hc
     srv = ThreadingHTTPServer(("0.0.0.0", args.http), Handler)
     url = f"http://localhost:{args.http}"
-    print(f"ESPZ no PC: {url}  (serial {args.porta_com} @ {args.baud}, log em {url}/logs)")
+    serial_txt = f"serial {args.porta_com}" if ser else "SEM serial"
+    hc_txt = "hashcat ok" if hc.disponivel() else ("falta " + ", ".join(hc.faltando()))
+    print(f"ESPZ no PC: {url}  ({serial_txt}, log em {url}/logs, teste de senha em {url}/crack — {hc_txt})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
