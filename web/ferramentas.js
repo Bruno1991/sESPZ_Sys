@@ -56,7 +56,7 @@ const Ferramentas = (() => {
     conexao.ouvir('crack', 'progresso', (d) => {
       const c = inicio().captura;
       if (!c || !c.rodando) return;
-      c.segundos = d.segundos; c.pacotes = d.pacotes; c.eapol = d.eapol;
+      c.segundos = d.segundos; c.pacotes = d.pacotes; c.doAlvo = d.doAlvo; c.eapol = d.eapol;
       atualizarCaptura();
     });
     conexao.ouvir('crack', 'resultado', (d) => {
@@ -161,12 +161,25 @@ const Ferramentas = (() => {
           button('Salvar .hc22000', () => baixarTexto(`${c.alvo.ssid.replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, r.hc22000), { ico: 'disk' })),
         note('info', 'No PC, quebre com:  hashcat -m 22000 arquivo.hc22000 rockyou.txt   (RTX 3060: a rockyou inteira em ~30 s). Só na sua rede.'));
     } else if (r) {
-      filhos.push(note('info', `Nada capturado em ${c.segundos}s (${c.pacotes} pacotes, ${c.eapol} EAPOL). Tente de novo e CONECTE um aparelho à rede alvo durante a captura.`));
+      filhos.push(note('info', `Nada capturado em ${c.segundos}s (${c.pacotes} pacotes no canal, ${c.doAlvo || 0} da sua rede, ${c.eapol} EAPOL).`),
+        dica(c));
     } else {
-      filhos.push(el('p', { className: 'muted' }, `Escutando o canal ${c.alvo.canal}… ${c.segundos}s · ${c.pacotes} pacotes · ${c.eapol} EAPOL`),
-        note('info', 'Agora CONECTE um aparelho à rede alvo (ou desligue e ligue o Wi-Fi dele): a conexão dispara o handshake com o PMKID.'));
+      filhos.push(el('p', { className: 'muted' }, `Escutando o canal ${c.alvo.canal}… ${c.segundos}s · ${c.pacotes} pacotes no canal · ${c.doAlvo || 0} da sua rede · ${c.eapol} EAPOL`),
+        dica(c));
     }
     box.replaceChildren(...filhos);
+  }
+
+  // Orientação conforme o que chegou: distingue "rede não aparece" (5 GHz / canal errado) de "falta o handshake".
+  function dica(c) {
+    if (!c.doAlvo) {
+      return note('info', `Nenhum pacote da sua rede chegou no canal ${c.alvo.canal}. O ESPZ só escuta 2,4 GHz: ` +
+        'se a sua rede estiver em 5 GHz (ou noutro canal), ele não vê o handshake. Conecte o aparelho na banda ' +
+        '2,4 GHz da rede e confira se o canal bate com o da varredura.');
+    }
+    return note('info', 'A sua rede aparece, mas ainda sem handshake. Com a captura rodando, ESQUEÇA a rede no ' +
+      'aparelho e conecte de novo (na banda 2,4 GHz): é a reconexão que faz o roteador mandar o handshake. ' +
+      'Repita algumas vezes se precisar.');
   }
 
   function atualizarCaptura() {

@@ -28,7 +28,8 @@ static int alvoCanal = 0;
 static volatile bool achouPmkid = false;
 static uint8_t pmkid[16];
 static uint8_t staMac[6];
-static volatile uint32_t pacotes = 0;
+static volatile uint32_t pacotes = 0;   // todos os quadros de dados do canal (qualquer rede)
+static volatile uint32_t doAlvo = 0;    // só os da rede alvo (passaram no filtro de BSSID)
 static volatile uint32_t eapols = 0;
 static uint32_t capturaDesde = 0;
 static uint32_t ultimoProgresso = 0;
@@ -117,6 +118,7 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
   else if (!fromDS && toDS) { bssid = a1; sta = a2; }  // estação -> AP
   else { bssid = a3; sta = a1; }
   if (memcmp(bssid, alvoBssid, 6) != 0) return;        // não é da rede alvo
+  doAlvo++;
 
   // LLC/SNAP do EAPOL: AA AA 03 00 00 00 88 8E
   static const uint8_t snap[] = {0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8E};
@@ -172,6 +174,7 @@ static void monitorDesligar() {
 static void progresso() {
   JsonDocument j;
   j["pacotes"] = pacotes;
+  j["doAlvo"] = doAlvo;
   j["eapol"] = eapols;
   j["segundos"] = (millis() - capturaDesde) / 1000;
   j["rodando"] = true;
@@ -199,9 +202,11 @@ static void resultado() {
     j["rede"] = alvoSsid;
   }
   j["pacotes"] = pacotes;
+  j["doAlvo"] = doAlvo;
+  j["eapol"] = eapols;
   evento("crack", "resultado", j);
-  registrar("ESPZcrack: %s (%lu pacotes, %lu EAPOL)", achouPmkid ? "PMKID capturado" : "nada capturado",
-            (unsigned long)pacotes, (unsigned long)eapols);
+  registrar("ESPZcrack: %s (%lu pacotes, %lu do alvo, %lu EAPOL)", achouPmkid ? "PMKID capturado" : "nada capturado",
+            (unsigned long)pacotes, (unsigned long)doAlvo, (unsigned long)eapols);
   terminar();
 }
 
@@ -239,7 +244,7 @@ bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro) {
     strlcpy(alvoSsid, ssid, sizeof alvoSsid);
     alvoCanal = canal;
     achouPmkid = false;
-    pacotes = eapols = 0;
+    pacotes = doAlvo = eapols = 0;
     capturaDesde = ultimoProgresso = millis();
     redePausar(true);
     fase = Fase::CAPTURANDO;
