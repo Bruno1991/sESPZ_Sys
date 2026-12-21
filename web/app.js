@@ -483,6 +483,9 @@ async function iniciarHashcat(hcTexto) {
         if (!f.hc || f.hc.id !== j.id) return;
         f.hc.estado = st.estado || 'erro';
         f.hc.segundos = st.segundos ?? 0;
+        f.hc.progresso = typeof st.progresso === 'number' ? st.progresso : null;
+        f.hc.velocidade = st.velocidade || '';
+        f.hc.restante = st.restante || '';
         f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
         f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
         if (['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado)) {
@@ -653,10 +656,18 @@ function desenharHashcat(c) {
     filhos.push(el('div', { className: 'buttons' },
       button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' })));
   } else if (hc.estado === 'iniciando' || hc.estado === 'rodando') {
+    const barra = typeof hc.progresso === 'number'
+      ? el('progress', { max: 100, value: Math.min(100, Math.max(0, hc.progresso)) })
+      : el('progress');
+    const partes = ['Fase: Hashcat (rockyou + best64)'];
+    if (typeof hc.progresso === 'number') partes.push(`${fmt(hc.progresso)}%`);
+    if (hc.velocidade) partes.push(hc.velocidade);
+    if (hc.restante) partes.push(`restante: ${hc.restante}`);
+    partes.push(`${hc.segundos ?? 0}s`);
     filhos.push(
       el('div', { className: 'crack-prog' },
-        el('progress'),
-        el('p', { className: 'muted crack-fase' }, `Fase: Hashcat (rockyou + best64) — ${hc.segundos ?? 0}s (${hc.estado})`)),
+        barra,
+        el('p', { className: 'muted crack-fase' }, partes.join(' · '))),
       el('div', { className: 'buttons' },
         button('Parar hashcat', pararHashcat, { ico: 'stop' })),
     );

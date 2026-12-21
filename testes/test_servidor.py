@@ -521,3 +521,37 @@ def test_ponte_descarta_pong_serial_e_limita_buffer(srv_ctx):
     tipos = [r[3] for r in depois[: len(depois) - antes]]
     assert "pong" not in tipos
     assert "estado" in tipos
+
+
+def test_extrair_progresso_hashcat_e_status_sem_id():
+    srv = _carregar_servidor()
+    linhas = [
+        "Session..........: hashcat",
+        "Status...........: Running",
+        "Speed.#1.........:   412.3 kH/s (9.21ms) @ Accel:128 Loops:64",
+        "Progress.........: 452198400/1104490488 (40.94%)",
+        "Time.Estimated...: Mon Dec 21 13:45:12 2026 (24 mins, 11 secs)",
+    ]
+    pct, vel, eta = srv.extrair_progresso_hashcat(linhas)
+    assert pct == 40.94
+    assert vel == "412.3 kH/s"
+    assert eta == "24 mins, 11 secs"
+
+    hc = srv.Hashcat(None, None, None)
+    hc.job = {
+        "id": "job-99",
+        "estado": "rodando",
+        "achou": [],
+        "saida": linhas,
+        "dir": "",
+        "out": "",
+        "ini": 0,
+        "proc": None,
+    }
+    st = hc.status("")
+    assert st["id"] == "job-99"
+    assert st["estado"] == "rodando"
+    assert st["progresso"] == 40.94
+    assert st["velocidade"] == "412.3 kH/s"
+    assert st["restante"] == "24 mins, 11 secs"
+    assert hc.status("outro-id")["estado"] == "desconhecido"

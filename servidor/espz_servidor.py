@@ -22,6 +22,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -346,6 +347,37 @@ def achar_hashcat():
     return None
 
 
+_RE_PROGRESS = re.compile(r"Progress\.+:\s*\d+/\d+\s*\((\d+(?:\.\d+)?)%\)")
+_RE_SPEED = re.compile(r"Speed\.#(?:\*|\d+)\.+:\s*([0-9.]+\s*[kMGT]?H/s)")
+_RE_ETA = re.compile(r"Time\.Estimated\.+:\s*.*?\(([^)]+)\)")
+
+
+def extrair_progresso_hashcat(linhas):
+    """Extrai (progresso_pct, velocidade, restante) das linhas de status do hashcat."""
+    progresso = None
+    velocidade = ""
+    restante = ""
+    for ln in reversed(linhas):
+        if progresso is None:
+            m = _RE_PROGRESS.search(ln)
+            if m:
+                try:
+                    progresso = float(m.group(1))
+                except ValueError:
+                    pass
+        if not velocidade:
+            m = _RE_SPEED.search(ln)
+            if m:
+                velocidade = m.group(1).strip()
+        if not restante:
+            m = _RE_ETA.search(ln)
+            if m:
+                restante = m.group(1).strip()
+        if progresso is not None and velocidade and restante:
+            break
+    return progresso, velocidade, restante
+
+
 class Hashcat:
     """Roda um ataque de dicionário (rockyou + best64) sobre um .hc22000, um trabalho por vez (a GPU é uma só)."""
 
@@ -479,10 +511,22 @@ class Hashcat:
     def status(self, jid):
         with self.lock:
             j = self.job
-            if not j or j["id"] != jid:
+            if not j or (jid and j["id"] != jid):
                 return {"estado": "desconhecido"}
-            return {"id": j["id"], "estado": j["estado"], "achou": list(j["achou"]),
-                    "saida": list(j["saida"][-22:]), "segundos": int(time.time() - j["ini"])}
+            saida = list(j["saida"][-30:])
+            progresso, velocidade, restante = extrair_progresso_hashcat(j["saida"])
+            if j["estado"] == "achou":
+                progresso = 100.0
+            return {
+                "id": j["id"],
+                "estado": j["estado"],
+                "achou": list(j["achou"]),
+                "saida": saida,
+                "segundos": int(time.time() - j["ini"]),
+                "progresso": progresso,
+                "velocidade": velocidade,
+                "restante": restante,
+            }
 
 
 # ---------------------------------------------------------------- servidor HTTP + WebSocket
@@ -709,6 +753,7 @@ __AVISO__
 <p>Cole as linhas <code>WPA*01*…</code> / <code>WPA*02*…</code> do .hc22000 do ESPZcrack:</p>
 <textarea id=hc placeholder="WPA*02*..."></textarea>
 <div><button id=go>Testar senha</button><button id=stop disabled>Parar</button><span id=est class=muted></span></div>
+<progress id=prog max=100 style="width:100%;height:18px;margin:6px 0;display:none"></progress>
 <div id=res></div>
 <pre id=out class=muted>—</pre>
 <script>
@@ -718,6 +763,40 @@ function msg(pai, cls, texto){
   if(cls) el.className=cls;
   el.textContent=texto;
   pai.appendChild(el);
+}
+function aplicarStatus(j){
+  if(!j || j.estado==='desconhecido') return;
+  jid=j.id||jid;
+  const partes=[j.estado];
+  if(typeof j.progresso==='number') partes.push(j.progresso.toFixed(1)+'%');
+  if(j.velocidade) partes.push(j.velocidade);
+  if(j.restante && j.estado==='rodando') partes.push('restante: '+j.restante);
+  partes.push((j.segundos||0)+'s');
+  $('est').textContent=partes.join(' · ');
+  const p=$('prog');
+  if(j.estado==='rodando' || j.estado==='achou'){
+    p.style.display='block';
+    if(typeof j.progresso==='number'){ p.value=Math.min(100,Math.max(0,j.progresso)); }
+    else { p.removeAttribute('value'); }
+  } else { p.style.display='none'; }
+  if(j.saida && j.saida.length) $('out').textContent=j.saida.join('\n');
+  if(j.estado==='rodando'){
+    $('go').disabled=true; $('stop').disabled=false;
+    if(!timer) timer=setInterval(poll,2000);
+  } else if(['achou','nao','erro','parado'].includes(j.estado)){
+    clearInterval(timer); timer=null; $('go').disabled=false; $('stop').disabled=true;
+    const res=$('res'); res.replaceChildren();
+    if(j.estado==='achou'){
+      msg(res,'ok','Senha encontrada:');
+      (j.achou||[]).forEach(s=>{
+        const d=document.createElement('div');
+        d.className='senha'; d.textContent=s;
+        res.appendChild(d);
+      });
+    }
+    else if(j.estado==='nao') msg(res,'erro','Não achou na rockyou+best64.');
+    else if(j.estado==='parado') msg(res,'muted','Parado.');
+  }
 }
 async function run(){
   const hc=$('hc').value.trim();
@@ -737,27 +816,13 @@ async function run(){
   timer=setInterval(poll,2000); poll();
 }
 async function poll(){
-  if(!jid)return;
-  const j=await (await fetch('/crack/status?id='+encodeURIComponent(jid))).json();
-  $('est').textContent=j.estado+' · '+(j.segundos||0)+'s';
-  if(j.saida)$('out').textContent=j.saida.join('\n');
-  if(['achou','nao','erro','parado'].includes(j.estado)){
-    clearInterval(timer); $('go').disabled=false; $('stop').disabled=true;
-    const res=$('res'); res.replaceChildren();
-    if(j.estado==='achou'){
-      msg(res,'ok','Senha encontrada:');
-      (j.achou||[]).forEach(s=>{
-        const d=document.createElement('div');
-        d.className='senha'; d.textContent=s;
-        res.appendChild(d);
-      });
-    }
-    else if(j.estado==='nao') msg(res,'erro','Não achou na rockyou+best64.');
-    else if(j.estado==='parado') msg(res,'muted','Parado.');
-  }
+  const q=jid?('?id='+encodeURIComponent(jid)):'';
+  const j=await (await fetch('/crack/status'+q)).json();
+  aplicarStatus(j);
 }
 $('go').onclick=run;
 $('stop').onclick=async()=>{await fetch('/crack/parar',{method:'POST'});};
+poll();
 </script></html>"""
         return pag.replace("__ROCK__", rock).replace("__AVISO__", aviso).encode("utf-8")
 
