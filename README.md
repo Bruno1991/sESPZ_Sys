@@ -15,9 +15,9 @@ Sem display, encoder nem cartão SD: os pinos ficam livres para os módulos. Pin
 
 ## Começar
 
-1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.3.1.bin` da Release e use o comando de
+1. **Gravar o firmware** (uma vez, pelo USB): baixe `espz-firmware-0.4.0.bin` da Release e use o comando de
    [Gravar o firmware](#gravar-o-firmware).
-2. **Instalar o app** `espz-0.3.1.apk` no celular (Android 8 ou mais novo).
+2. **Instalar o app** `espz-0.4.0.apk` no celular (Android 8 ou mais novo).
 3. **Primeira conexão:**
    - Abra o app com o ESPZ ligado por perto; ele procura sozinho.
    - O aparelho novo pede para **criar um PIN** de 6 números. Ele é pedido em toda conexão, pelo Bluetooth ou pela rede.
@@ -63,16 +63,16 @@ Na aba **Ferramentas** (categoria **Rede Wi-Fi**):
 Precisa do Python com o `esptool` (`pip install esptool`). Com o ESP32 no USB:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.3.1.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x0 espz-firmware-0.4.0.bin
 ```
 
-O `espz-firmware-0.3.1.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
+O `espz-firmware-0.4.0.bin` da Release já tem bootloader, partições e firmware juntos (gravar no endereço `0x0`).
 **Ele apaga as configurações guardadas**: Wi-Fi e PIN voltam do zero. Use na primeira gravação.
 
-Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.3.1.bin`, no endereço `0x10000`:
+Para **atualizar sem perder nada**, grave só o programa, `espz-app-0.4.0.bin`, no endereço `0x10000`:
 
 ```bash
-esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.3.1.bin
+esptool.py --chip esp32 --port COM3 --baud 460800 write_flash 0x10000 espz-app-0.4.0.bin
 ```
 
 Para compilar a partir do código, veja [Desenvolvimento](#desenvolvimento).

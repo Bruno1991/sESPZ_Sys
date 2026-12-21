@@ -2,16 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-ESPZ: ESP32 DevKit V1 sem display que guarda só o sistema (rede, Bluetooth, pinos, infravermelho e os motores das
-ferramentas). As ferramentas (hoje Rede Wi-Fi: varredura e teste de senha por dicionário da própria rede) são
-programas moram no app: a mesma página `web/` roda no navegador (servida pelo próprio aparelho, WebSocket) e no app
-Android (WebView + ponte Bluetooth). Textos, comentários, serial e commits em português do Brasil. Uso: `README.md`;
-contrato aparelho ↔ apps: `docs/protocolo.md`; pinos e ligações: `docs/hardware.md`.
+ESPZ: ESP32 DevKit V1 sem display, uma **suíte de ferramentas que rodam nativas no ESP32** (hoje Rede Wi-Fi:
+varredura e teste de senha por dicionário da própria rede; Infravermelho; Pinos/GPIO). O app (a mesma página `web/`
+no navegador por WebSocket, ou no Android por Bluetooth) é **só o display e o armazenamento**: desenha o que o ESP
+manda, reenvia os toques como `chamar` e guarda os dados (`.ir`, wordlists). O **catálogo** das ferramentas é do
+firmware (`sistema.catalogo`). Textos, comentários, serial e commits em português do Brasil. Uso: `README.md`;
+contrato aparelho ↔ apps: `docs/protocolo.md`; pinos e ligações: `docs/hardware.md`; arquitetura-alvo:
+`docs/STANDARDS.md`.
 
 Repositório privado `Bruno1991/sESPZ_Sys`, licença MIT. Até a 0.1.x o ESPZ tinha display RepRap, encoder, SD e
 programas em Lua: tudo isso saiu na 0.2.0 (encoder dava cliques falsos, o display prendia pinos). O pet creeper saiu
-na 0.3.0: o foco agora são ferramentas carregadas do telefone (nada fixo no firmware). O detalhe do encoder prendia
-pinos). O `s_ESPINO_Sys` foi só estudo e mapeamento.
+na 0.3.0. Na **0.4.0** a arquitetura virou suíte de ferramentas nativas: a lógica fica no ESP, o telefone só exibe e
+guarda dados (antes as ferramentas eram carregadas do telefone). O `s_ESPINO_Sys` foi só estudo e mapeamento.
 
 ## Comandos
 
@@ -41,15 +43,17 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - `sessao.cpp`: sessões, PIN, despacho de `chamar` e eventos. Tudo roda na tarefa do `loop()`.
   - `rede.cpp`: Wi-Fi, só cliente. As tarefas `async_tcp` (WebSocket) e NimBLE (`ble.cpp`) só chamam
     `chegou`/`abriu`/`fechou`, que põem itens em filas.
-  - Módulos: `pinos.cpp`, `ir.cpp` (RMT: TX canal 0, RX canal 2 com 6 blocos), `ferramentas.cpp` e `sistema`
-    (em `sessao.cpp`). `ferramentas.cpp`: motores comandados/abastecidos pelo app; o teste de senha Wi-Fi pausa a
-    rede (`redePausar`) e tenta conectar com cada senha que o telefone manda em lotes.
+  - Suíte em `firmware/src/ferramentas/`: `wifi.cpp` (Rede Wi-Fi: varredura e teste de senha), `ir.cpp` (RMT: TX
+    canal 0, RX canal 2 com 6 blocos), `pinos.cpp`, e `suite.cpp` (o catálogo, fonte da verdade lida por
+    `sistema.catalogo`). `sistema` fica em `sessao.cpp`. `build_flags` tem `-Isrc` para os módulos da subpasta
+    acharem `sistema.h`/`config.h`. O teste de senha Wi-Fi pausa a rede (`redePausar`) e tenta conectar com cada
+    senha que o telefone manda em lotes.
 - **Página** (`web/`):
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.
   - `app.js` escolhe o transporte: `window.EspzNativo` existe → Bluetooth do app; senão, WebSocket em `location.host`.
-  - `ir.js` roda no navegador e no node (testes); `ferramentas.js` tem o catálogo por categoria, a lista de exemplo
-    e o fluxo do teste de senha (manda a lista em lotes e acompanha progresso/resultado por eventos).
+  - `ir.js` roda no navegador e no node (testes); `ferramentas.js` monta o menu a partir do catálogo que o firmware
+    manda (`sistema.catalogo`) e tem a UI e o fluxo de cada ferramenta (lista de senhas, lotes, progresso/resultado).
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Android** (`android/`, `br.saile.espz`):
   - Uma Activity com WebView (`WebViewAssetLoader`, `https://appassets.androidplatform.net/web/`) e `PonteJs` (`EspzNativo`).
@@ -79,11 +83,16 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   limpa sessões cujo "fechou" se perdeu.
 - **Wi-Fi:** na primeira partida da 0.2.0 o firmware copia uma vez (`migrado`) a rede que o ESPINO deixou na NVS
   `controle`; `esquecerRede` apaga as duas.
-- **Ferramentas:** nada de ferramenta fixa no firmware — só motores genéricos (`ferramentas.cpp`); o alvo e os dados
-  (lista de senhas) vêm do app. O teste de senha Wi-Fi chama `redePausar(true)` (a rede para de mexer no Wi-Fi),
-  tenta conectar com cada senha e, no fim, `redePausar(false)`. Por isso use pelo BLE: pela rede a página cai. A
-  senha em teste vai só no evento `progresso`, **nunca em `registrar()`** (regra: não logar senha). Catálogo e lista
-  de exemplo ficam em `web/ferramentas.js`.
+- **Ferramentas (suíte):** a lógica roda nativa no ESP; o telefone só exibe e guarda dados. O catálogo é do firmware
+  (`suite.cpp`, lido por `sistema.catalogo`) — o app não tem lista de ferramentas fixa. Ferramenta nova: um módulo em
+  `firmware/src/ferramentas/` + entrada no catálogo + a tela no `web/`. O teste de senha Wi-Fi chama `redePausar(true)`
+  (a rede para de mexer no Wi-Fi), tenta conectar com cada senha e, no fim, `redePausar(false)`. Por isso use pelo
+  BLE: pela rede a página cai. A senha em teste vai só no evento `progresso`, **nunca em `registrar()`** (regra: não
+  logar senha nem material de captura). A lista de senhas (dado) é carregada no telefone.
+- **IR fica decodificado no telefone (decisão 0.4.0):** apesar do princípio "lógica no ESP", o decode de IR
+  (`web/ir.js`) **continua no telefone**, porque é a única parte com teste automático (`testes/ir.test.js`, 9 casos)
+  e mover para C++ mataria essa rede de segurança sem ganho (decodificar tempos já capturados não é crítico de
+  tempo). Reavaliar só se o decode virar gargalo.
 - **Prints:** o Chrome sem janela não desenha abaixo de 512 px de largura. Para prints de celular use CDP com
   `Emulation.setDeviceMetricsOverride`.
 - **Bluetooth do PC:** o adaptador CSR8510 (`VID_0A12`) não conecta como central BLE no Windows ("Unreachable").

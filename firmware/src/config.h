@@ -1,7 +1,7 @@
 #pragma once
 // Versão, pinos e limites do ESPZ. Pinos: docs/hardware.md (o que está medido e o que é proposta).
 
-#define VERSAO "0.3.1"
+#define VERSAO "0.4.0"
 #define NOME_REDE "espz"   // espz.local e nome no roteador
 #define NOME_BLE "ESPZ"
 

@@ -1,8 +1,9 @@
 # Protocolo ESPZ
 
-O ESP32 guarda só o sistema: hardware, rede, Bluetooth e os motores das ferramentas. As ferramentas moram no app (Android, por Bluetooth) e
-na página web (navegador, pela rede de casa). Os dois falam com o aparelho pelas **mesmas mensagens JSON**, só muda o
-transporte.
+O ESPZ é uma suíte de ferramentas que **rodam nativas no ESP32**. O app (Android por Bluetooth, ou a página web pela
+rede de casa) é só o display e o armazenamento: desenha o que o aparelho manda, reenvia os toques como `chamar` e
+guarda os dados. O catálogo das ferramentas vem do firmware (`sistema.catalogo`). Os dois transportes falam com o
+aparelho pelas **mesmas mensagens JSON**, só muda o meio.
 
 ## Transportes
 
@@ -100,8 +101,8 @@ infravermelho para de ouvir.
 
 ## Ferramentas
 
-O firmware traz só os motores genéricos; a ferramenta, o alvo e os dados (lista de senhas) moram no app e chegam em
-tempo real, nada fica gravado no aparelho. Primeira categoria: **Rede Wi-Fi**.
+As ferramentas rodam nativas no ESP; o catálogo (`sistema.catalogo`) diz quais existem. O alvo e os dados (lista de
+senhas) vêm do app em tempo real, nada fica gravado no aparelho. Primeira categoria: **Rede Wi-Fi**.
 
 - **Varredura** (`wifi_scan`): lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta).
 - **Teste de senha** (`wifi_senha`): avalia a força da senha de uma rede do próprio dono. O app manda a lista de
