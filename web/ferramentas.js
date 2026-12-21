@@ -1,6 +1,6 @@
 'use strict';
-// Ferramentas do ESPZ: menu montado a partir do catálogo do firmware (sistema.catalogo) e telas das ferramentas
-// secundárias (como Pinos / GPIO). O ESPZcrack fica no painel principal (app.js).
+// Hub de ferramentas do ESPZ: menu unificado montado a partir do catálogo do firmware (sistema.catalogo),
+// dispondo todas as ferramentas (ESPZcrack, Pinos / LED da placa e futuras) no mesmo padrão visual XP.
 const Ferramentas = (() => {
   let catalogo = null;
   let catalogoErro = null;
@@ -22,11 +22,23 @@ const Ferramentas = (() => {
   const render = () => { if (state.tab === 'ferramentas') drawPanel(); };
   const voltar = () => { inicio().tela = 'menu'; render(); };
   const ativa = (tela) => state.tab === 'ferramentas' && state.ferr && state.ferr.tela === tela;
+  const abrir = (tela) => {
+    inicio().tela = tela;
+    if (state.tab !== 'ferramentas') {
+      state.tab = 'ferramentas';
+      drawFrame(true);
+    }
+    drawPanel();
+  };
 
   function draw(panel) {
     const f = inicio();
+    if (f.tela === 'espzcrack') {
+      panel.append(el('div', { className: 'row' }, button('‹ Voltar ao hub', voltar, { cls: 'small' })));
+      return drawCrack(panel);
+    }
     if (f.tela === 'pinos') {
-      panel.append(el('div', { className: 'row' }, button('‹ Voltar', voltar, { cls: 'small' })));
+      panel.append(el('div', { className: 'row' }, button('‹ Voltar ao hub', voltar, { cls: 'small' })));
       return drawPinos(panel);
     }
     drawMenu(panel, f);
@@ -48,7 +60,7 @@ const Ferramentas = (() => {
     }
     let exibiu = false;
     for (const cat of catalogo) {
-      const itens = (cat.ferramentas || []).filter((ferr) => ferr.id !== 'espzcrack');
+      const itens = cat.ferramentas || [];
       if (!itens.length) continue;
       exibiu = true;
       const grade = el('div', { className: 'ferr-grade' }, itens.map((ferr) =>
@@ -57,9 +69,9 @@ const Ferramentas = (() => {
           el('div', {}, el('b', {}, ferr.titulo), el('span', { className: 'muted' }, ferr.descricao)))));
       panel.append(fieldset(cat.nome, grade));
     }
-    if (!exibiu) panel.append(el('p', { className: 'empty' }, 'Nenhuma ferramenta adicional disponível.'));
+    if (!exibiu) panel.append(el('p', { className: 'empty' }, 'Nenhuma ferramenta disponível no aparelho.'));
     panel.append(note('info', 'As ferramentas rodam no ESP; o aplicativo só exibe a tela e guarda os dados. Use somente em aparelhos e redes seus.'));
   }
 
-  return { draw, ativa };
+  return { draw, ativa, abrir };
 })();

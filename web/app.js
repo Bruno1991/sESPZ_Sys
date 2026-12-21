@@ -3,8 +3,8 @@
 // (Bluetooth/OTG, pela ponte EspzNativo). Moldura e componentes do tema XP (xp.css). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-const TABS = [['crack', 'ESPZcrack', 'wifi'], ['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
-const state = { estado: null, tab: 'crack', notes: [], log: [], entrou: false, redes: null, ferr: null, crack: null };
+const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
+const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, crack: null };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
 const PINOS = [
@@ -346,7 +346,6 @@ function drawFrame(force) {
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
-    group('Principal', 'principal', tabLink('crack')),
     group('Ferramentas', 'servers', tabLink('ferramentas')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
@@ -390,7 +389,7 @@ function drawPanel() {
   limparPiscar();
   const panel = $('panel');
   panel.replaceChildren();
-  ({ crack: drawCrack, ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
 // ---------- salvar arquivo (download no navegador; Downloads/ESPZ pelo app Android) ----------
@@ -406,7 +405,7 @@ function baixarTexto(nome, texto) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-// ---------- ESPZcrack (Painel Principal) ----------
+// ---------- ESPZcrack (Hub de Ferramentas) ----------
 let monitorTimer = null;
 let secTimer = null;
 let hcPollTimer = null;
@@ -421,7 +420,7 @@ function limparTimerHc() {
 }
 
 const crackState = () => (state.crack ||= { redes: null, varrendo: false, alvo: null, captura: null, hc: null });
-const renderCrack = () => { if (state.tab === 'crack') drawPanel(); };
+const renderCrack = () => { if (Ferramentas.ativa('espzcrack')) drawPanel(); };
 
 function rotuloCaptura(tipo) {
   if (tipo === 'handshake') return 'Handshake capturado!';
@@ -570,11 +569,7 @@ conexao.ouvir('crack', 'resultado', (d) => {
   c.rodando = false;
   c.emMonitor = true;
   c.resultado = d;
-  if (state.tab !== 'crack') {
-    state.tab = 'crack';
-    drawFrame(true);
-  }
-  drawPanel();
+  Ferramentas.abrir('espzcrack');
   balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 ou quebre no PC.` : `Nada capturado (${d.pacotes ?? 0} pacotes).`,
     d.capturou ? 'ok' : 'info', 9000);
 });
