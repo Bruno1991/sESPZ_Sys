@@ -37,6 +37,10 @@ static uint32_t ultimoProgresso = 0;
 void redePausar(bool p);  // rede.cpp: enquanto pausada, o Wi-Fi é só da ferramenta
 
 bool crackOcupado() { return fase != Fase::OCIOSO; }
+bool crackCapturando() { return fase == Fase::CAPTURANDO; }
+
+// Último resultado, guardado para reenviar quando um app reconecta (a captura segue mesmo com o BLE caído).
+static bool temResultado = false;
 
 void iniciarCrack() {}
 
@@ -152,9 +156,11 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
 
 static void monitorLigar(int canal) {
   // Desassocia SEM desligar o rádio (o 1º arg de disconnect é wifioff: true pararia o esp_wifi e o monitor não
-  // receberia nada). O driver já está iniciado em modo STA (rede.cpp). NÃO mexer no modem sleep: a antena é dividida
-  // com o Bluetooth, e desligar o sleep (WIFI_PS_NONE) deixa o Wi-Fi em RX contínuo e derruba o BLE, que é o controle.
+  // receberia nada). O driver já está iniciado em modo STA (rede.cpp). WIFI_PS_NONE = RX contínuo: sem ele, o modem
+  // sleep faz o rádio cochilar e perder o handshake (poucos frames num piscar). Isso divide a antena com o BT e pode
+  // derrubar o BLE — por isso a captura é resiliente (segue sozinha e guarda o resultado). Volta ao sleep ao desligar.
   WiFi.disconnect(false, false);
+  esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_promiscuous(false);
   wifi_promiscuous_filter_t filtro = {};
   filtro.filter_mask = WIFI_PROMIS_FILTER_MASK_DATA;
@@ -167,6 +173,7 @@ static void monitorLigar(int canal) {
 static void monitorDesligar() {
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(nullptr);
+  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  // religa o modem sleep: o BLE volta a dividir a antena de boa
 }
 
 // ---------------------------------------------------------------- captura
@@ -187,8 +194,9 @@ static void terminar() {
   redePausar(false);  // a rede volta a cuidar do Wi-Fi de casa
 }
 
-static void resultado() {
-  JsonDocument j;
+// Monta os dados do resultado a partir do estado atual (que persiste depois de terminar a captura). Usado tanto no
+// fim da captura quanto para reenviar a quem reconecta.
+static void montarResultado(JsonDocument &j) {
   j["capturou"] = achouPmkid;
   if (achouPmkid) {
     char ph[33], ah[13], sh[13], eh[CRACK_ESSID_MAX * 2 + 1];
@@ -204,10 +212,24 @@ static void resultado() {
   j["pacotes"] = pacotes;
   j["doAlvo"] = doAlvo;
   j["eapol"] = eapols;
+}
+
+static void resultado() {
+  JsonDocument j;
+  montarResultado(j);
   evento("crack", "resultado", j);
   registrar("ESPZcrack: %s (%lu pacotes, %lu do alvo, %lu EAPOL)", achouPmkid ? "PMKID capturado" : "nada capturado",
             (unsigned long)pacotes, (unsigned long)doAlvo, (unsigned long)eapols);
+  temResultado = true;  // reenvia a quem reconectar (o BLE pode ter caído durante a captura)
   terminar();
+}
+
+// Chamado quando um app entra: se a captura terminou enquanto ninguém olhava, reentrega o resultado.
+void crackReenviar() {
+  if (!temResultado) return;
+  JsonDocument j;
+  montarResultado(j);
+  evento("crack", "resultado", j);
 }
 
 // Ninguém conectado: nada de captura rodando sem alguém olhando.
@@ -244,6 +266,7 @@ bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro) {
     strlcpy(alvoSsid, ssid, sizeof alvoSsid);
     alvoCanal = canal;
     achouPmkid = false;
+    temResultado = false;
     pacotes = doAlvo = eapols = 0;
     capturaDesde = ultimoProgresso = millis();
     redePausar(true);

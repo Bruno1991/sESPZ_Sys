@@ -184,7 +184,9 @@ static void enviarEstado(uint32_t canal) {
 // Todo mundo saiu: nada fica ligado sem alguém olhando.
 static void ninguemMais() {
   soltarPinos();
-  pararCrack();
+  // A captura segue sozinha mesmo sem ninguém olhando (o PS_NONE pode ter derrubado o BLE); ela guarda o resultado e
+  // o reentrega quando o app reconectar. Só a varredura (rápida) é interrompida.
+  if (!crackCapturando()) pararCrack();
 }
 
 static void entrou(Sessao &s) {
@@ -199,6 +201,7 @@ static void entrou(Sessao &s) {
   enviarEstado(s.canal);
   registrar("entrou: %s", s.canal == CANAL_BLE ? "Bluetooth" : "rede");
   estadoMudou();
+  crackReenviar();  // se uma captura terminou enquanto o BLE estava caído, reentrega o resultado
 }
 
 static void fecharCanal(uint32_t canal) {

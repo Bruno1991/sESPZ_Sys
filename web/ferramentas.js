@@ -60,8 +60,14 @@ const Ferramentas = (() => {
       atualizarCaptura();
     });
     conexao.ouvir('crack', 'resultado', (d) => {
-      const c = inicio().captura;
-      if (!c) return;
+      const f = inicio();
+      // A captura pode ter terminado com o BLE caído (PS_NONE). Ao reconectar, o ESP reenvia o resultado: se já não
+      // houver uma captura no estado (app reaberto), recria uma só para exibir, e abre a tela do ESPZcrack.
+      let c = f.captura;
+      if (!c) {
+        c = f.captura = { alvo: { ssid: d.rede || '(rede)', canal: '?', oculta: !d.rede }, rodando: false };
+        f.tela = 'espzcrack';
+      }
       c.rodando = false; c.resultado = d;
       render();
       balloon(d.capturou ? 'PMKID capturado! Exporte o hc22000 e quebre no PC.' : `Nada capturado (${d.pacotes} pacotes).`,
@@ -165,7 +171,8 @@ const Ferramentas = (() => {
         dica(c));
     } else {
       filhos.push(el('p', { className: 'muted' }, `Escutando o canal ${c.alvo.canal}… ${c.segundos}s · ${c.pacotes} pacotes no canal · ${c.doAlvo || 0} da sua rede · ${c.eapol} EAPOL`),
-        dica(c));
+        dica(c),
+        note('info', 'Para pegar o handshake, o ESP escuta em RX máximo e isso PODE derrubar o Bluetooth. Tudo bem: a captura continua sozinha no aparelho. Se o app desconectar, reconecte depois — o resultado aparece aqui.'));
     }
     box.replaceChildren(...filhos);
   }

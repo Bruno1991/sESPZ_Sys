@@ -64,7 +64,9 @@ void catalogoFerramentas(JsonVariant v);
 void iniciarCrack();
 bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro);
 void cuidarCrack();
-void pararCrack();           // ninguém conectado: interrompe a captura
+void pararCrack();           // interrompe a varredura/captura
 bool crackOcupado();
+bool crackCapturando();      // captura em andamento (segue mesmo sem ninguém conectado)
+void crackReenviar();        // reentrega o último resultado a quem reconecta
 
 int bateriaMv();         // -1 sem bateria
