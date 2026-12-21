@@ -84,10 +84,20 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
 - **Ferramentas (suíte):** a lógica roda nativa no ESP; o telefone só exibe e guarda dados. O catálogo é do firmware
   (`suite.cpp`, lido por `sistema.catalogo`) — o app não tem lista de ferramentas fixa. Ferramenta nova: um módulo em
   `firmware/src/ferramentas/` + entrada no catálogo + a tela no `web/`. O ESPZcrack chama `redePausar(true)` (a rede
-  para de mexer no Wi-Fi), põe o Wi-Fi em promíscuo e captura; no fim, `redePausar(false)`. Por isso use pelo BLE:
-  pela rede a página cai. O material de captura (PMKID/hc22000) vai só nos eventos `crack/*`, **nunca em
-  `registrar()`** (regra: não logar senha nem material de captura). A quebra pesada (hashcat) é no PC/A23; a wordlist
-  (dado) fica no telefone. Só na própria rede — é estudo autorizado; código do zero (MIT), sem Marauder.
+  para de mexer no Wi-Fi), põe o Wi-Fi em promíscuo e captura; no fim, `redePausar(false)`. O material de captura
+  (PMKID/hc22000) vai só nos eventos `crack/*`, **nunca em `registrar()`** (regra: não logar senha nem material de
+  captura). A quebra pesada (hashcat) é no PC/A23; a wordlist (dado) fica no telefone. Só na própria rede — é estudo
+  autorizado; código do zero (MIT), sem Marauder.
+- **Captura Wi-Fi exige o BT desligado (descoberto na 0.4.0):** com Wi-Fi e Bluetooth ligados juntos o SDK do ESP32
+  **obriga o modem sleep** (antena única) e o RX do modo monitor fica quase morto (~1 pacote/s) — não pega o handshake.
+  Forçar `esp_wifi_set_ps(WIFI_PS_NONE)` com o BT ligado dá `abort()`/reset (panic). Por isso o ESPZcrack **desliga o
+  BT** na captura (`blePausar` = `NimBLEDevice::deinit(true)`, libera o controlador do rádio), roda em RX contínuo
+  (`WIFI_PS_NONE`), e religa (`bleRetomar` = `iniciarBle()`) no fim. O controle (BLE) cai durante a captura: ela é
+  **resiliente** — `ninguemMais()` não aborta uma captura em andamento (só a varredura), ela segue sozinha, guarda o
+  resultado e o reenvia (`crackReenviar`) quando o app reconecta. O início do monitor é adiado ~1,5 s (o `ok` e o
+  evento `crack/capturando` chegam ao app antes do BT cair). O handshake/PMKID só surge quando um aparelho
+  **(re)conecta** na rede durante a captura. Para reproduzir/testar sem app: forçar a reassociação do A23 por
+  `adb -s RX8TA06NC3W shell svc wifi disable/enable` com a captura rodando.
 - **Prints:** o Chrome sem janela não desenha abaixo de 512 px de largura. Para prints de celular use CDP com
   `Emulation.setDeviceMetricsOverride`.
 - **Bluetooth do PC:** o adaptador CSR8510 (`VID_0A12`) não conecta como central BLE no Windows ("Unreachable").
