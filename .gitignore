@@ -1,6 +1,5 @@
 .venv/
 .platformio/
 firmware/.pio/
-*.exe
 __pycache__/
 firmware/src/web_embutida.h
