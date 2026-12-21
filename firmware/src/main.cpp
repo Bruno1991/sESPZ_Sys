@@ -106,6 +106,15 @@ void setup() {
   iniciarRede();
   iniciarBle();
   registrar("ESPZ %s pronto%s", VERSAO, temPin() ? "" : " (sem PIN: o primeiro app a conectar cria)");
+  // Diagnóstico: por que o chip reiniciou da última vez (brownout = queda de tensão; panic/wdt = travou no código).
+  switch (esp_reset_reason()) {
+    case ESP_RST_BROWNOUT: registrar("reset anterior: QUEDA DE TENSÃO (brownout)"); break;
+    case ESP_RST_PANIC: registrar("reset anterior: crash (panic)"); break;
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_WDT: registrar("reset anterior: watchdog"); break;
+    default: break;
+  }
 }
 
 void loop() {

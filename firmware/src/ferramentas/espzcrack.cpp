@@ -9,6 +9,8 @@
 // A VALIDAR NA BANCADA: a leitura dos quadros 802.11 depende do alvo; testar com uma rede do dono e ajustar.
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/soc.h>
 
 #include <string.h>
 
@@ -154,11 +156,18 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
   }
 }
 
+static uint32_t brownoutSalvo = 0;  // detector de queda de tensão, desligado só durante a captura
+
 static void monitorLigar(int canal) {
   // Desassocia SEM desligar o rádio (o 1º arg de disconnect é wifioff: true pararia o esp_wifi e o monitor não
   // receberia nada). O driver já está iniciado em modo STA (rede.cpp). WIFI_PS_NONE = RX contínuo: sem ele, o modem
   // sleep faz o rádio cochilar e perder o handshake (poucos frames num piscar). Isso divide a antena com o BT e pode
   // derrubar o BLE — por isso a captura é resiliente (segue sozinha e guarda o resultado). Volta ao sleep ao desligar.
+  //
+  // RX contínuo + BLE puxa picos de corrente que disparam o brownout (queda de tensão) e reiniciam a DevKit V1.
+  // Desligamos o detector só durante a captura e restauramos no fim (monitorDesligar). A captura é curta e de bancada.
+  brownoutSalvo = READ_PERI_REG(RTC_CNTL_BROWN_OUT_REG);
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
   WiFi.disconnect(false, false);
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_promiscuous(false);
@@ -174,6 +183,7 @@ static void monitorDesligar() {
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(nullptr);
   esp_wifi_set_ps(WIFI_PS_MIN_MODEM);  // religa o modem sleep: o BLE volta a dividir a antena de boa
+  if (brownoutSalvo) WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, brownoutSalvo);  // religa o detector de queda de tensão
 }
 
 // ---------------------------------------------------------------- captura
