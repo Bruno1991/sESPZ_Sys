@@ -419,8 +419,39 @@ function limparTimerHc() {
   if (hcPollTimer) { clearInterval(hcPollTimer); hcPollTimer = null; }
 }
 
-const crackState = () => (state.crack ||= { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true });
+const CRACK_LS = 'espz-crack-cap';  // último resultado de captura, p/ sobreviver ao recarregar a página
+function salvarCapturaLocal(c) {
+  try {
+    if (c && c.resultado && c.resultado.capturou) {
+      localStorage.setItem(CRACK_LS, JSON.stringify({ alvo: c.alvo, resultado: c.resultado }));
+    }
+  } catch { /* storage cheio ou indisponível */ }
+}
+function lerCapturaLocal() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CRACK_LS) || 'null');
+    if (o && o.resultado && o.resultado.capturou) return o;
+  } catch { /* json inválido */ }
+  return null;
+}
+function limparCapturaLocal() { try { localStorage.removeItem(CRACK_LS); } catch { /* ignora */ } }
+
+function criarCrackState() {
+  const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true };
+  const sal = lerCapturaLocal();
+  if (sal) {
+    const r = sal.resultado;
+    base.captura = {
+      alvo: sal.alvo || { ssid: r.rede || '(rede)', canal: '?', oculta: !r.rede },
+      rodando: false, emMonitor: true, segundos: r.segundos ?? 0, segMax: 60,
+      pacotes: r.pacotes ?? 0, doAlvo: r.doAlvo ?? 0, eapol: r.eapol ?? 0, resultado: r, recuperada: true,
+    };
+  }
+  return base;
+}
+const crackState = () => (state.crack ||= criarCrackState());
 const renderCrack = () => { if (Ferramentas.ativa('espzcrack')) drawPanel(); };
+let hcReatado = false;  // só tenta reatar ao job do hashcat uma vez por carga da página
 
 function rotuloCaptura(tipo) {
   if (tipo === 'handshake') return 'Handshake capturado!';
@@ -439,6 +470,7 @@ function varrerRedesCrack() {
 function iniciarCapturaCrack(alvo) {
   limparTimersCaptura();
   limparTimerHc();
+  limparCapturaLocal();
   const f = crackState();
   f.hc = null;
   const deauth = crackState().deauth !== false;
@@ -455,6 +487,58 @@ async function pararCapturaCrack() {
   f.captura.rodando = false;
   renderCrack();
   try { await chamar('crack', 'parar'); } catch { /* já pode ter parado */ }
+}
+
+// Acompanha um job do hashcat pelo id, consultando o servidor. Usado tanto ao iniciar quanto ao reatar após recarregar.
+function pollHashcat(jid) {
+  const f = crackState();
+  limparTimerHc();
+  const consultar = async () => {
+    if (!f.hc || f.hc.id !== jid) return limparTimerHc();
+    try {
+      const st = await (await fetch('/crack/status?id=' + encodeURIComponent(jid))).json();
+      if (!f.hc || f.hc.id !== jid) return;
+      f.hc.estado = st.estado || 'erro';
+      f.hc.segundos = st.segundos ?? 0;
+      f.hc.progresso = typeof st.progresso === 'number' ? st.progresso : null;
+      f.hc.velocidade = st.velocidade || '';
+      f.hc.restante = st.restante || '';
+      f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
+      f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
+      if (['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado)) limparTimerHc();
+      atualizarCapturaCrack();
+    } catch (err) {
+      limparTimerHc();
+      if (f.hc) {
+        f.hc.estado = 'erro';
+        f.hc.erro = err?.message || 'Falha ao consultar hashcat.';
+        atualizarCapturaCrack();
+      }
+    }
+  };
+  hcPollTimer = setInterval(consultar, 2000);
+  consultar();
+}
+
+// Reata ao job do hashcat que ficou rodando no servidor (ou já terminou), quando a página é recarregada. O servidor
+// guarda o último job e responde /crack/status sem id. Só no servidor PC (o hashcat é de lá).
+async function reatarHashcat() {
+  if (window.__ESPZ_PC__ !== true) return;
+  const f = crackState();
+  if (f.hc && (f.hc.estado === 'rodando' || f.hc.estado === 'iniciando')) return;  // já estou acompanhando
+  try {
+    const st = await (await fetch('/crack/status')).json();
+    if (!st || !st.id || st.estado === 'desconhecido') return;
+    f.hc = {
+      id: st.id, estado: st.estado || 'erro', segundos: st.segundos ?? 0,
+      progresso: typeof st.progresso === 'number' ? st.progresso : null,
+      velocidade: st.velocidade || '', restante: st.restante || '',
+      saida: Array.isArray(st.saida) ? st.saida : [], achou: Array.isArray(st.achou) ? st.achou : [],
+      recuperado: true,
+    };
+    if (st.estado === 'rodando') pollHashcat(st.id);
+    renderCrack();
+  } catch { /* servidor sem job ou fora do ar */ }
 }
 
 async function iniciarHashcat(hcTexto) {
@@ -476,34 +560,7 @@ async function iniciarHashcat(hcTexto) {
     }
     f.hc.id = j.id;
     f.hc.estado = 'rodando';
-    const consultar = async () => {
-      if (!f.hc || f.hc.id !== j.id) return limparTimerHc();
-      try {
-        const stResp = await fetch('/crack/status?id=' + encodeURIComponent(j.id));
-        const st = await stResp.json();
-        if (!f.hc || f.hc.id !== j.id) return;
-        f.hc.estado = st.estado || 'erro';
-        f.hc.segundos = st.segundos ?? 0;
-        f.hc.progresso = typeof st.progresso === 'number' ? st.progresso : null;
-        f.hc.velocidade = st.velocidade || '';
-        f.hc.restante = st.restante || '';
-        f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
-        f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
-        if (['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado)) {
-          limparTimerHc();
-        }
-        atualizarCapturaCrack();
-      } catch (err) {
-        limparTimerHc();
-        if (f.hc) {
-          f.hc.estado = 'erro';
-          f.hc.erro = err?.message || 'Falha ao consultar hashcat.';
-          atualizarCapturaCrack();
-        }
-      }
-    };
-    hcPollTimer = setInterval(consultar, 2000);
-    consultar();
+    pollHashcat(j.id);
   } catch (err) {
     f.hc = { estado: 'erro', erro: err?.message || 'Falha ao iniciar hashcat.', saida: [], achou: [] };
     atualizarCapturaCrack();
@@ -576,6 +633,7 @@ conexao.ouvir('crack', 'resultado', (d) => {
   c.rodando = false;
   c.emMonitor = true;
   c.resultado = d;
+  salvarCapturaLocal(c);  // guarda p/ sobreviver ao recarregar a página (o app é a camada de armazenamento)
   Ferramentas.abrir('espzcrack');
   balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 ou quebre no PC.` : `Nada capturado (${d.pacotes ?? 0} pacotes).`,
     d.capturou ? 'ok' : 'info', 9000);
@@ -593,9 +651,15 @@ function avisoTransporteCrack() {
 
 function drawCrack(panel) {
   const f = crackState();
+  if (window.__ESPZ_PC__ === true && !hcReatado) { hcReatado = true; reatarHashcat(); }
   panel.append(note('info', 'Capture só a SUA rede, para estudar a força da senha. O alvo vem da varredura e nenhum material de captura fica gravado no ESP.'));
   panel.append(avisoTransporteCrack());
   if (f.captura) return drawCapturaCrack(panel, f, f.captura);
+
+  // Quebra do hashcat reatada do servidor sem captura carregada (página recarregada): mostra o job avulso.
+  if (window.__ESPZ_PC__ === true && f.hc) {
+    panel.append(desenharHashcat(''));
+  }
 
   const alvo = f.alvo;
   const alvoConteudo = alvo
@@ -648,6 +712,7 @@ function drawCapturaCrack(panel, f, c) {
       : button('Nova captura', () => {
         limparTimersCaptura();
         limparTimerHc();
+        limparCapturaLocal();
         f.hc = null;
         f.captura = null;
         renderCrack();
@@ -655,15 +720,16 @@ function drawCapturaCrack(panel, f, c) {
   desenharCaptura(box, c);
 }
 
-function desenharHashcat(c) {
+function desenharHashcat(hcTexto) {
   const f = crackState();
   const hc = f.hc;
-  const hcTexto = c.resultado?.hc22000 || '';
   const filhos = [];
+  const botaoRodar = () => hcTexto
+    ? el('div', { className: 'buttons' }, button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' }))
+    : note('info', 'Sem .hc22000 nesta sessão (a página foi recarregada). Faça uma nova captura para gerar um e quebrar de novo.');
 
   if (!hc) {
-    filhos.push(el('div', { className: 'buttons' },
-      button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' })));
+    filhos.push(botaoRodar());
   } else if (hc.estado === 'iniciando' || hc.estado === 'rodando') {
     const barra = typeof hc.progresso === 'number'
       ? el('progress', { max: 100, value: Math.min(100, Math.max(0, hc.progresso)) })
@@ -694,10 +760,12 @@ function desenharHashcat(c) {
     } else {
       filhos.push(note('error', hc.erro || 'Erro ao executar o hashcat.'));
     }
-    filhos.push(el('div', { className: 'buttons' },
-      button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' })));
+    filhos.push(botaoRodar());
   }
 
+  if (hc && hc.recuperado) {
+    filhos.unshift(note('info', 'Quebra recuperada do servidor (a página havia sido fechada).'));
+  }
   if (hc && hc.saida && hc.saida.length) {
     filhos.push(el('pre', { className: 'hc-out' }, hc.saida.join('\n')));
   }
@@ -725,7 +793,7 @@ function desenharCaptura(box, c) {
         button('Salvar .hc22000', () => baixarTexto(`${(c.alvo.ssid || 'rede').replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, r.hc22000 || ''), { ico: 'disk' })),
     );
     if (window.__ESPZ_PC__ === true) {
-      filhos.push(desenharHashcat(c));
+      filhos.push(desenharHashcat(r.hc22000 || ''));
     } else {
       filhos.push(note('info', 'No PC, quebre com:  hashcat -m 22000 arquivo.hc22000 rockyou.txt   (RTX 3060: a rockyou inteira em ~30 s). Só na sua rede.'));
     }
