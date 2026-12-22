@@ -65,11 +65,14 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
     acrescenta ao menu (categoria "Ferramentas do PC") só quando `window.__ESPZ_PC__` (servidas pelo servidor), e
     falam com as rotas `/crack/*` do servidor, não com um módulo do firmware. Estilo aircrack: **Captura de
     handshake** (varredura + captura + `.hc22000`/`.pcap`), **Gerador de wordlist** (combina caracteres num arquivo em
-    `servidor/wordlists/`) e **Crack** (escolhe a captura e roda o hashcat) são ferramentas separadas. O Crack tem
-    dois modos: **Wordlist** (`-a 0`: lista escolhida + regra best64 opcional) e **Máscara** (`-a 3`: gera os
-    candidatos direto na GPU, sem lista — ex. `?d?d?d?d?d?d?d?d` = 8 dígitos). O servidor valida a máscara
-    (`validar_mascara`: só placeholders `?d ?l ?u ?s ?a ?b ?h ?H`, sem charset custom) e barra keyspace acima de
-    `MASK_CAP_KEYSPACE` (o cliente espelha o valor na prévia). A varredura mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
+    `servidor/wordlists/`), **Crack** (escolhe a captura e roda o hashcat) e **Key DB** (banco das senhas recuperadas)
+    são ferramentas separadas. O Crack tem dois modos: **Wordlist** (`-a 0`: lista escolhida + regra best64 opcional)
+    e **Máscara** (`-a 3`: gera os candidatos direto na GPU, sem lista — ex. `?d?d?d?d?d?d?d?d` = 8 dígitos). O servidor
+    valida a máscara (`validar_mascara`: só placeholders `?d ?l ?u ?s ?a ?b ?h ?H`, sem charset custom) e barra keyspace
+    acima de `MASK_CAP_KEYSPACE` (o cliente espelha o valor na prévia). O **Key DB** guarda SSID/BSSID → senha em
+    `servidor/chaves.json` (fora do git, SEPARADO do log): o Crack grava sozinho ao achar a senha (o cliente POSTa em
+    `/crack/chaves/salvar` com os metadados da captura), e dá para adicionar à mão, apagar e exportar. A varredura
+    mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma
@@ -110,8 +113,10 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   `firmware/src/ferramentas/` + entrada no catálogo + a tela no `web/`. O ESPZcrack chama `redePausar(true)` (a rede
   para de mexer no Wi-Fi), põe o Wi-Fi em promíscuo e captura; no fim, `redePausar(false)`. O material de captura
   (PMKID/hc22000) vai só nos eventos `crack/*`, **nunca em `registrar()`** (regra: não logar senha nem material de
-  captura). A quebra pesada (hashcat) é no PC/A23; a wordlist (dado) fica no telefone. Só na própria rede — é estudo
-  autorizado; código do zero (MIT), sem Marauder.
+  captura). Essa regra vale para o **log** (`espz_log.sqlite`); o **Key DB** (`servidor/chaves.json`) é a exceção
+  pedida pelo usuário — um banco próprio das senhas recuperadas, separado do log e fora do git. A quebra pesada
+  (hashcat) é no PC/A23; a wordlist (dado) fica no telefone. Só na própria rede — é estudo autorizado; código do zero
+  (MIT), sem Marauder.
 - **Captura Wi-Fi exige o BT desligado (descoberto na 0.4.0):** com Wi-Fi e Bluetooth ligados juntos o SDK do ESP32
   **obriga o modem sleep** (antena única) e o RX do modo monitor fica quase morto (~1 pacote/s) — não pega o handshake.
   Forçar `esp_wifi_set_ps(WIFI_PS_NONE)` com o BT ligado dá `abort()`/reset (panic). Por isso o ESPZcrack **desliga o

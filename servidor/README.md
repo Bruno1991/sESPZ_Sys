@@ -15,8 +15,9 @@ Bluetooth. Serve para usar o ESPZ no computador e, principalmente, para não per
   (`servidor/espz_log.sqlite`, fora do git), para caçar bugs no app. Veja em `http://localhost:8765/logs`.
 - Dá suporte às **ferramentas de PC do hub** (só aparecem quando a página é servida por aqui): o **Gerador de
   wordlist** (gera combinações de um conjunto de caracteres e grava em `servidor/wordlists/`) e o **Crack**
-  (roda o **hashcat** sobre o `.hc22000` de uma captura, por wordlist ou por máscara). As rotas são `/crack/wordlists`,
-  `/crack/wordlist/gerar`, `/crack/wordlist/apagar`, `/crack/run`, `/crack/status` e `/crack/parar`. **Não há mais a
+  (roda o **hashcat** sobre o `.hc22000` de uma captura, por wordlist ou por máscara) e o **Key DB** (banco das senhas
+  recuperadas). As rotas são `/crack/wordlists`, `/crack/wordlist/gerar`, `/crack/wordlist/apagar`, `/crack/run`,
+  `/crack/status`, `/crack/parar`, `/crack/chaves`, `/crack/chaves/salvar` e `/crack/chaves/apagar`. **Não há mais a
   página `/crack`** — tudo é no hub.
 
 Só usa a biblioteca padrão do Python + `pyserial` (já instalado no `.venv` do projeto). O WebSocket é implementado
@@ -77,3 +78,12 @@ Caminhos podem ser passados à mão: `--hashcat C:/dev/hashcat-6.2.6/hashcat.exe
 trabalho por vez (a GPU é uma só); o botão **Parar** interrompe. O material (hc22000/senha) **não** vai para o banco
 de log. A quebra WPA2 é lenta (PBKDF2): rockyou sozinha leva segundos na RTX 3060, com best64 (×77) pode levar
 dezenas de minutos. **Só em redes suas** — é estudo autorizado.
+
+## Key DB (senhas recuperadas)
+
+A ferramenta **Key DB** no hub é o banco das senhas que você quebrou: `SSID` / `BSSID` → senha. Fica em
+`servidor/chaves.json` (fora do git e **separado** do `espz_log.sqlite` — a regra de não logar senha vale para o
+log; o Key DB é uma base que você pede e gerencia). Quando o **Crack** acha a senha, ela é guardada **sozinha** no
+Key DB (com o SSID/BSSID da captura); você também pode adicionar/apagar à mão e **exportar tudo** num `.txt`. As
+entradas são identificadas pelo BSSID (ou pelo SSID quando não houver BSSID), então recapturar/requebrar a mesma rede
+atualiza a entrada em vez de duplicar. Teto de `CHAVES_MAX` (2000) entradas. **Só das suas redes** — é estudo.

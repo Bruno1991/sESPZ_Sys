@@ -648,8 +648,13 @@ function pollHashcat(jid) {
       f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
       f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
       const terminou = ['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado);
-      if (terminou) { limparTimerHc(); renderHashcatTool(); }  // render cheio reabilita o formulário
-      else atualizarProgressoHashcat();                        // enquanto roda, troca só a caixa de progresso
+      if (terminou) {
+        limparTimerHc();
+        renderHashcatTool();  // render cheio reabilita o formulário
+        if (f.hc.estado === 'achou') salvarChaveDoCrack();  // guarda a senha no Key DB (automático)
+      } else {
+        atualizarProgressoHashcat();  // enquanto roda, troca só a caixa de progresso
+      }
     } catch (err) {
       limparTimerHc();
       if (f.hc) {
@@ -684,11 +689,11 @@ async function reatarHashcat() {
   } catch { /* servidor sem job ou fora do ar */ }
 }
 
-async function iniciarHashcat(hcTexto, wordlist, regra, mascara) {
+async function iniciarHashcat(hcTexto, wordlist, regra, mascara, meta) {
   limparTimerHc();
   const f = crackState();
   const rotulo = mascara ? `máscara ${mascara}` : wordlist;
-  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null, wordlist: rotulo };
+  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null, wordlist: rotulo, meta: meta || null, salvo: false };
   renderHashcatTool();
   try {
     const resp = await fetch('/crack/run', {
@@ -902,6 +907,7 @@ function progressoHashcat() {
       el('div', { className: 'crack-prog' }, el('progress', { max: 100, value: 100 })),
       note('ok', 'Senha encontrada pelo hashcat:'),
       el('pre', { className: 'hc' }, (hc.achou || []).join('\n')));
+    if (hc.salvo) filhos.push(note('info', 'Guardada no Key DB.'));
   } else if (hc.estado === 'nao') {
     filhos.push(note('info', 'Senha não encontrada com esta wordlist.'));
   } else if (hc.estado === 'parado') {
@@ -1030,10 +1036,11 @@ function drawHashcatTool(panel) {
   const hc = f.hc;
   const rodando = hc && (hc.estado === 'iniciando' || hc.estado === 'rodando');
   const hcTexto = capSel ? (capSel.hc22000 || '') : '';
+  const meta = capSel ? { ssid: capSel.ssid || ht.capId || '', bssid: capSel.bssid || '', seguranca: capSel.seguranca || '' } : null;
   const botao = modo === 'mascara'
-    ? button('Quebrar com máscara (hashcat)', () => iniciarHashcat(hcTexto, null, false, ht.mascara),
+    ? button('Quebrar com máscara (hashcat)', () => iniciarHashcat(hcTexto, null, false, ht.mascara, meta),
       { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || Boolean(maskErro) })
-    : button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto, ht.lista, ht.regra),
+    : button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto, ht.lista, ht.regra, null, meta),
       { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || !(listas && listas.length) });
   // Reavalia o estado do botão enquanto o usuário digita a máscara (sem redesenhar o formulário).
   function botaoQuebrar() { botao.disabled = Boolean(rodando) || !hcTexto || Boolean(maskErro); }
@@ -1142,6 +1149,116 @@ async function apagarWordlist(nome) {
   } catch { /* ignora erro de rede */ }
   wlCache().listas = null;
   await carregarWordlists();  // já re-renderiza a ferramenta
+}
+
+// ---------- ferramenta Key DB (senhas recuperadas, no servidor do PC) ----------
+const renderKeyDb = () => renderSe('keydb');
+const keydbCache = () => (state.keydb ||= { chaves: null, carregando: false });
+
+async function carregarChaves() {
+  const c = keydbCache();
+  if (c.carregando) return;
+  c.carregando = true;
+  try {
+    const j = await (await fetch('/crack/chaves')).json();
+    c.chaves = Array.isArray(j.chaves) ? j.chaves : [];
+  } catch { c.chaves = c.chaves || []; }
+  c.carregando = false;
+  renderKeyDb();
+}
+
+// Envia uma chave ao servidor (adiciona/atualiza) e guarda a lista devolvida no cache. Lança Error com a mensagem do servidor.
+async function salvarChaveNoDb(dados) {
+  const resp = await fetch('/crack/chaves/salvar', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dados),
+  });
+  const j = await resp.json();
+  if (!resp.ok || j.erro) throw new Error(j.erro || `Erro HTTP ${resp.status}`);
+  keydbCache().chaves = Array.isArray(j.chaves) ? j.chaves : keydbCache().chaves;
+  return j;
+}
+
+// Guarda no Key DB a senha que o hashcat acabou de achar (chamado uma vez por job, ao entrar em 'achou').
+async function salvarChaveDoCrack() {
+  const hc = crackState().hc;
+  if (!hc || hc.salvo || !hc.meta) return;
+  const senha = (hc.achou || [])[0];
+  if (!senha) return;
+  hc.salvo = true;  // evita regravar nos próximos renders/polls
+  try {
+    await salvarChaveNoDb({ ssid: hc.meta.ssid || '', bssid: hc.meta.bssid || '', senha, seguranca: hc.meta.seguranca || '' });
+    renderKeyDb();
+    renderHashcatTool();  // mostra "Guardada no Key DB" no resultado
+  } catch { hc.salvo = false; }  // deixa tentar de novo (ex. manualmente) se falhou
+}
+
+async function guardarChaveManual(st) {
+  if (!st.senha.trim()) return message('Key DB', 'Informe a senha.', 'error');
+  if (!st.ssid.trim() && !st.bssid.trim()) return message('Key DB', 'Informe o SSID ou o BSSID.', 'error');
+  try {
+    await salvarChaveNoDb({ ssid: st.ssid, bssid: st.bssid, seguranca: st.seguranca, senha: st.senha });
+    st.ssid = ''; st.bssid = ''; st.seguranca = ''; st.senha = '';
+    balloon('Chave guardada no Key DB.');
+    renderKeyDb();
+  } catch (err) { showError(err); }
+}
+
+async function apagarChaveDb(id, nome) {
+  if (!await ask('Key DB', `Apagar a chave de "${nome}"?`, 'Apagar', 'kill')) return;
+  try {
+    const resp = await fetch('/crack/chaves/apagar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+    });
+    const j = await resp.json();
+    keydbCache().chaves = Array.isArray(j.chaves) ? j.chaves : keydbCache().chaves;
+    renderKeyDb();
+  } catch (err) { showError(err); }
+}
+
+function exportarChaves(arr) {
+  const texto = arr.map((e) => [e.ssid || '(sem SSID)', e.bssid || '(sem BSSID)', e.seguranca || '', e.senha]
+    .join(' | ')).join('\n') + '\n';
+  baixarTexto('keydb.txt', texto);
+}
+
+function drawKeyDb(panel) {
+  if (window.__ESPZ_PC__ !== true) {
+    panel.append(note('info', 'O Key DB fica no servidor do PC. Abra o app pelo servidor do PC (USB) para usá-lo.'));
+    return;
+  }
+  const c = keydbCache();
+  if (c.chaves === null) carregarChaves();
+  panel.append(note('info', 'Banco das senhas que você recuperou (SSID/BSSID → senha). Fica no PC, separado do log. O Crack guarda sozinho ao achar. Só das suas redes — é estudo.'));
+
+  const st = (state.keydbForm ||= { ssid: '', bssid: '', seguranca: '', senha: '' });
+  const campo = (rotulo, chave, ph) => el('div', { className: 'field' }, el('label', {}, rotulo),
+    el('input', { type: 'text', value: st[chave] || '', placeholder: ph || '', autocomplete: 'off', 'aria-label': rotulo,
+      oninput: (e) => { st[chave] = e.target.value; } }));
+  panel.append(fieldset('Adicionar à mão',
+    campo('SSID (nome da rede):', 'ssid'),
+    campo('BSSID:', 'bssid', 'aa:bb:cc:dd:ee:ff'),
+    campo('Segurança:', 'seguranca', 'WPA2'),
+    campo('Senha:', 'senha'),
+    el('div', { className: 'buttons' }, button('Guardar', () => guardarChaveManual(st), { ico: 'disk', cls: 'primary' }))));
+
+  const chaves = c.chaves;
+  if (c.carregando && chaves === null) { panel.append(el('p', { className: 'muted' }, 'Carregando…')); return; }
+  const arr = Array.isArray(chaves) ? [...chaves].sort((a, b) => (b.quando || 0) - (a.quando || 0)) : [];
+  if (!arr.length) {
+    panel.append(el('p', { className: 'empty' }, 'Nenhuma chave ainda. Quebre uma senha no Crack (guarda sozinho) ou adicione à mão.'));
+    return;
+  }
+  panel.append(el('div', { className: 'buttons' }, button('Exportar tudo (.txt)', () => exportarChaves(arr), { ico: 'disk' })));
+  for (const e of arr) {
+    const nome = e.ssid || e.id;
+    const quando = e.quando ? new Date(e.quando).toLocaleString('pt-BR') : '-';
+    const detalhe = [e.bssid || '(sem BSSID)', e.seguranca || null, quando].filter(Boolean).join(' · ');
+    panel.append(fieldset(nome, el('div', {},
+      el('p', { className: 'muted' }, detalhe),
+      el('pre', { className: 'hc' }, e.senha),
+      el('div', { className: 'buttons' },
+        button('Apagar', () => apagarChaveDb(e.id, nome), { ico: 'trash' })))));
+  }
 }
 
 function desenharCaptura(box, c) {

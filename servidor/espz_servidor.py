@@ -51,8 +51,10 @@ WEB = os.path.normpath(os.path.join(RAIZ, "..", "web"))
 BANCO = os.path.join(RAIZ, "espz_log.sqlite")
 WORDLISTS = os.path.join(RAIZ, "wordlists")
 ROCKYOU = os.path.join(WORDLISTS, "rockyou.txt")
+CHAVES = os.path.join(RAIZ, "chaves.json")  # Key DB: senhas recuperadas (fora do git e SEPARADO do log)
 WL_CAP_LINHAS = 10_000_000       # teto de segurança do gerador: nº de senhas
 WL_CAP_BYTES = 256 * 1024 * 1024  # e tamanho do arquivo gerado
+CHAVES_MAX = 2000                # teto de entradas no Key DB
 GUID_WS = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
 MAX_BODY = 262144
 MAX_SERIAL_BUF = 65536
@@ -447,6 +449,76 @@ def apagar_wordlist(nome):
     return False
 
 
+# ---------------------------------------------------------------- Key DB (senhas recuperadas)
+# Banco próprio das senhas quebradas (SSID/BSSID → senha), em JSON. Fica FORA do git e SEPARADO do
+# espz_log.sqlite — a regra "não logar senha/material de captura" vale para o log; este arquivo é
+# uma base que o usuário pede e gerencia (adiciona, apaga, exporta). Só da própria rede, é estudo.
+_chaves_lock = threading.Lock()
+
+
+def _normalizar_bssid(bssid):
+    """Deixa o BSSID em aa:bb:cc:dd:ee:ff minúsculo, ou devolve o texto limpo se não casar o formato."""
+    s = str(bssid or "").strip().lower()
+    hexs = re.findall(r"[0-9a-f]{2}", s)
+    return ":".join(hexs[:6]) if len(hexs) >= 6 else s
+
+
+def _chave_id(ssid, bssid):
+    """Id estável de uma entrada: BSSID normalizado quando houver, senão o SSID (minúsculo)."""
+    b = _normalizar_bssid(bssid)
+    return b or str(ssid or "").strip().lower()
+
+
+def ler_chaves():
+    """Lista de {id, ssid, bssid, seguranca, senha, quando} do Key DB (vazia se o arquivo não existe/está corrompido)."""
+    try:
+        with open(CHAVES, encoding="utf-8") as f:
+            dados = json.load(f)
+        return dados if isinstance(dados, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _gravar_chaves(lista):
+    tmp = CHAVES + ".parcial"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(lista, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CHAVES)
+
+
+def upsert_chave(ssid, bssid, senha, seguranca=""):
+    """Adiciona ou atualiza (pelo id SSID/BSSID) uma chave. Devolve a lista toda. ValueError se faltar senha ou alvo."""
+    senha = str(senha or "").strip()
+    if not senha:
+        raise ValueError("informe a senha")
+    cid = _chave_id(ssid, bssid)
+    if not cid:
+        raise ValueError("informe o SSID ou o BSSID da rede")
+    with _chaves_lock:
+        lista = ler_chaves()
+        entrada = {"id": cid, "ssid": str(ssid or "").strip(), "bssid": _normalizar_bssid(bssid),
+                   "seguranca": str(seguranca or "").strip(), "senha": senha, "quando": int(time.time() * 1000)}
+        for i, e in enumerate(lista):
+            if e.get("id") == cid:
+                lista[i] = entrada
+                break
+        else:
+            if len(lista) >= CHAVES_MAX:
+                raise ValueError(f"Key DB cheio (teto de {CHAVES_MAX} chaves)")
+            lista.append(entrada)
+        _gravar_chaves(lista)
+    return lista
+
+
+def apagar_chave(cid):
+    """Apaga a chave de id cid. Devolve a lista restante."""
+    cid = str(cid or "").strip().lower()
+    with _chaves_lock:
+        lista = [e for e in ler_chaves() if e.get("id") != cid]
+        _gravar_chaves(lista)
+    return lista
+
+
 # ---------------------------------------------------------------- hashcat: testar os .hc22000
 def achar_hashcat():
     """hashcat.exe: PATH, C:\\dev\\hashcat*, ou variável HASHCAT."""
@@ -796,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"wordlists": listar_wordlists(),
                                "rockyou": os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt",
                                "temRegra": bool(self.hc.rule and os.path.isfile(self.hc.rule))})
+        if caminho == "/crack/chaves":
+            return self._json({"chaves": ler_chaves()})
         return self._arquivo(caminho)
 
     def do_POST(self):
@@ -803,7 +877,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         caminho = urllib.parse.urlsplit(self.path).path
         if caminho not in ("/log", "/crack/run", "/crack/parar",
-                           "/crack/wordlist/gerar", "/crack/wordlist/apagar"):
+                           "/crack/wordlist/gerar", "/crack/wordlist/apagar",
+                           "/crack/chaves/salvar", "/crack/chaves/apagar"):
             return self.send_error(404)
         corpo = self._ler_corpo()
         if corpo is None:
@@ -840,6 +915,30 @@ class Handler(BaseHTTPRequestHandler):
                 j = {}
             nome = j.get("nome", "") if isinstance(j, dict) else ""
             return self._json({"ok": apagar_wordlist(nome)})
+        if caminho == "/crack/chaves/salvar":
+            try:
+                j = json.loads(corpo) if corpo else {}
+            except Exception:
+                j = {}
+            if not isinstance(j, dict):
+                j = {}
+            try:
+                lista = upsert_chave(j.get("ssid", ""), j.get("bssid", ""), j.get("senha", ""), j.get("seguranca", ""))
+            except ValueError as e:
+                return self._json({"erro": str(e)}, 400)
+            except OSError as e:
+                return self._json({"erro": "erro ao gravar o Key DB: " + str(e)}, 500)
+            return self._json({"chaves": lista})
+        if caminho == "/crack/chaves/apagar":
+            try:
+                j = json.loads(corpo) if corpo else {}
+            except Exception:
+                j = {}
+            cid = j.get("id", "") if isinstance(j, dict) else ""
+            try:
+                return self._json({"chaves": apagar_chave(cid)})
+            except OSError as e:
+                return self._json({"erro": "erro ao gravar o Key DB: " + str(e)}, 500)
         if caminho == "/crack/run":
             if not (self.hc.exe and os.path.isfile(self.hc.exe)):
                 return self._json({"erro": "hashcat.exe faltando — veja servidor/README.md"}, 503)

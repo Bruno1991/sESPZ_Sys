@@ -38,12 +38,14 @@ const Ferramentas = (() => {
         descricao: 'Combina números, letras e caracteres que você escolher numa wordlist, para mirar o padrão da sua senha.' },
       { id: 'hashcat', titulo: 'Crack (hashcat)', icone: 'key',
         descricao: 'Quebra o .hc22000 de uma captura sua com a wordlist escolhida, no hashcat do PC. Só na sua rede.' },
+      { id: 'keydb', titulo: 'Key DB', icone: 'key',
+        descricao: 'Banco das senhas recuperadas (SSID/BSSID → senha), guardado no PC. O Crack grava sozinho; dá para adicionar, apagar e exportar.' },
     ],
   }]);
 
   function draw(panel) {
     const f = inicio();
-    const telas = { espzcrack: drawCrack, pinos: drawPinos, hashcat: drawHashcatTool, wordlist: drawWordlist };
+    const telas = { espzcrack: drawCrack, pinos: drawPinos, hashcat: drawHashcatTool, wordlist: drawWordlist, keydb: drawKeyDb };
     const fn = telas[f.tela];
     if (fn) {
       panel.append(el('div', { className: 'row' }, button('‹ Voltar ao hub', voltar, { cls: 'small' })));

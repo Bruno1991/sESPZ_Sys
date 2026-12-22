@@ -8,3 +8,5 @@ servidor/*.sqlite-shm
 servidor/*.sqlite-wal
 servidor/*.pids
 servidor/wordlists/
+servidor/chaves.json
+servidor/chaves.json.parcial
