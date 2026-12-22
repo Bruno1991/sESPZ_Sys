@@ -30,11 +30,14 @@ risco elevado). Diagnóstico: o firmware segue bem o STANDARDS.md; achados são 
   `sessoes[MAX_CONEXOES + 3]` → `SESSOES_RESERVADAS` (BLE + serial + folga), com comentário.
 - **Risco:** Médio só porque não há teste automatizado; `pio run` byte a byte igual à base confirma comportamento idêntico.
 
-## Lote D-arq (revisão manual, FORA do automático) — tabela de registro da suíte [Alto, sem testes] — PENDENTE DE APROVAÇÃO
-- [ ] Implementar `FerramentaDef` (id, categoria, identidade + `chamar`/`cuidar`/`parar`) numa tabela única em
-  `suite.cpp`, e fazer `sessao.cpp`/`main.cpp`/`infoSistema` rotearem por ela — removendo as **3 listas de módulos
-  repetidas** [F4]. É o que o STANDARDS já almeja. **Não executar automaticamente:** muda estrutura interna, sem rede
-  de testes. Alternativa barata: aceitar o despacho explícito e só documentar (coberto pelo Lote A).
+## Lote D-arq (revisão manual) — tabela de registro da suíte [Alto, sem testes] — FEITO e aprovado (22/12)
+- [x] Implementada `FerramentaDef` (mod, identidade do catálogo + ponteiros `chamar`/`cuidar`) numa tabela única
+  `FERRAMENTAS` em `suite.cpp`. As **3 listas de módulos repetidas** [F4] agora saem dela: `catalogoFerramentas`
+  (catálogo, agrupado por categoria), `chamarFerramenta` (despacho por `mod`, em `sessao.cpp`), `cuidarFerramentas`
+  (passo do `loop()`, em `main.cpp`) e `listarModulos` (os `modulos` do estado). O módulo `sistema` (embutido) segue à
+  parte em `sessao.cpp`. **Validação:** `pio run` SUCCESS (Flash +92 bytes pela tabela, RAM igual); o catálogo foi
+  provado **byte a byte idêntico** ao antigo por um teste de host com o próprio ArduinoJson; despacho e `modulos`
+  equivalentes por inspeção (`modulos` só é testado por pertinência). Bancada A23/BLE recomendada antes de Release.
 
 ## Fora de escopo (registrar, não corrigir)
 - Varredura renderizada em dois lugares (`rede.cpp` × `espzcrack.cpp`): formatos distintos e fronteiras isoladas

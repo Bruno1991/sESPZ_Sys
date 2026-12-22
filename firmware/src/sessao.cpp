@@ -226,8 +226,7 @@ static void infoSistema(JsonVariant v) {
   else v["bateria"] = nullptr;
   JsonArray m = v["modulos"].to<JsonArray>();
   m.add("sistema");
-  m.add("pino");
-  m.add("crack");
+  listarModulos(m);  // as ferramentas vêm da tabela da suíte
 }
 
 static void enviarEstado(uint32_t canal) {
@@ -375,10 +374,13 @@ static void chamar(uint32_t canal, JsonDocument &j) {
   JsonVariant valor = r["valor"].to<JsonVariant>();
   bool ok;
   canalAtual = canal;
-  if (!strcmp(mod, "sistema")) ok = chamarSistema(fn, a, valor, erro);
-  else if (!strcmp(mod, "pino")) ok = chamarPino(fn, a, valor, erro);
-  else if (!strcmp(mod, "crack")) ok = chamarCrack(fn, a, valor, erro);
-  else ok = false, erro = String("módulo ") + mod + " não existe";
+  if (!strcmp(mod, "sistema")) {
+    ok = chamarSistema(fn, a, valor, erro);
+  } else {
+    bool achou;
+    ok = chamarFerramenta(mod, fn, a, valor, erro, achou);  // procura o mod na tabela da suíte
+    if (!achou) ok = false, erro = String("módulo ") + mod + " não existe";
+  }
   if (erro.isEmpty() && !ok) erro = "falhou";
   r["ok"] = ok;
   if (ok) {

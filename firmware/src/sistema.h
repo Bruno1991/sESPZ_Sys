@@ -61,8 +61,12 @@ using Args = JsonArrayConst;
 bool chamarPino(const char *fn, Args a, JsonVariant valor, String &erro);
 void soltarPinos();      // a última sessão saiu: tudo volta a entrada
 
-// Suíte: catálogo das ferramentas (categorias e ferramentas), a fonte da verdade que o app lê por sistema.catalogo.
-void catalogoFerramentas(JsonVariant v);
+// Suíte (suite.cpp): tabela única de registro das ferramentas. O catálogo (sistema.catalogo), o despacho de `chamar`,
+// o passo do loop() e a lista de módulos do estado saem todos daqui — nada de lista repetida.
+void catalogoFerramentas(JsonVariant v);                 // categorias + ferramentas que o app lê
+bool chamarFerramenta(const char *mod, const char *fn, Args a, JsonVariant valor, String &erro, bool &achou);
+void cuidarFerramentas();                                // passo de cada ferramenta no loop()
+void listarModulos(JsonArray m);                         // nomes dos módulos de ferramenta (sem o "sistema")
 
 // ESPZcrack (Rede Wi-Fi): varredura de redes e captura de PMKID/handshake da própria rede do dono. Roda nativo no
 // ESP (modo monitor); o telefone guarda o hc22000 e faz a quebra (hashcat no PC/A23).

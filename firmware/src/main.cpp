@@ -139,7 +139,7 @@ void loop() {
   cuidarSessoes();
   cuidarBle();
   cuidarRede();
-  cuidarCrack();
+  cuidarFerramentas();  // um passo em cada ferramenta da suíte (ex.: captura do ESPZcrack)
   cuidarBoot();
   cuidarSerial();
   delay(2);

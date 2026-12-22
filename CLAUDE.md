@@ -47,8 +47,11 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - `rede.cpp`: Wi-Fi, só cliente. As tarefas `async_tcp` (WebSocket) e NimBLE (`ble.cpp`) só chamam
     `chegou`/`abriu`/`fechou`, que põem itens em filas.
   - Suíte em `firmware/src/ferramentas/`: `espzcrack.cpp` (Rede Wi-Fi: varredura + captura de handshake em modo
-    promíscuo), `pinos.cpp`, e `suite.cpp` (o catálogo, fonte da verdade lida por `sistema.catalogo`). `sistema`
-    fica em `sessao.cpp`. `build_flags` tem `-Isrc` para os módulos da subpasta acharem `sistema.h`/`config.h`. O
+    promíscuo), `pinos.cpp`, e `suite.cpp` (a **tabela única de registro** `FERRAMENTAS`: uma linha por ferramenta com
+    identidade do catálogo + `mod` + ponteiros `chamar`/`cuidar`; dela saem `catalogoFerramentas`, `chamarFerramenta`,
+    `cuidarFerramentas` e `listarModulos` — sem lista de módulos repetida). `sessao.cpp` só trata o módulo `sistema`
+    (embutido) à parte; `main.cpp` chama `cuidarFerramentas()` no `loop()`. Ferramenta nova = módulo + **uma linha** na
+    tabela. `build_flags` tem `-Isrc` para os módulos da subpasta acharem `sistema.h`/`config.h`. O
     ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura os quadros EAPOL:
     PMKID do M1 (`WPA*01`, PMKID zerado é ignorado) e handshake completo M1+M2 (`WPA*02`). Com `deauth` (arg de
     `capturar`, padrão ligado) o ESP injeta quadros de deauth nas estações do alvo (`ieee80211_raw_frame_sanity_check`

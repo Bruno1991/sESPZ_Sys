@@ -42,19 +42,19 @@ catálogo; a página não conhece ferramenta nenhuma por nome — desenha o que 
 ### A suíte no firmware
 
 Cada ferramenta é um módulo em `firmware/src/ferramentas/` (`espzcrack.cpp`, `pinos.cpp`) com:
-- **identidade no catálogo:** `suite.cpp` (`catalogoFerramentas`) monta a lista de categorias e ferramentas
-  (`categoria`, `id`, `titulo`, `icone`, `descricao`) que o app lê por `sistema.catalogo`. É a única fonte da verdade
-  do menu; nada de ferramenta é descoberto no telefone;
-- **chamadas:** cada módulo expõe uma função global `chamar<Modulo>(fn, args, valor, erro)`
-  (`chamarPino`, `chamarCrack`), e `sessao.cpp` despacha por `mod` (string) em `chamar()`:
-  `sistema`→`chamarSistema`, `pino`→`chamarPino`, `crack`→`chamarCrack`;
-- **ciclo:** o `loop()` em `main.cpp` chama as funções `cuidar<Parte>()` a cada volta (`cuidarCrack`, etc.); a
-  partida usa `iniciar<Parte>()`.
+`suite.cpp` tem a **tabela única de registro** `FerramentaDef[] FERRAMENTAS`: uma linha por ferramenta, com
+- **identidade no catálogo:** `categoria`/`catIcone`, `id`, `titulo`, `icone`, `descricao` (o que o app lê por
+  `sistema.catalogo` e usa para montar o menu);
+- **módulo e chamada:** `mod` (nome no protocolo) e o ponteiro `chamar<Modulo>(fn, args, valor, erro)` do módulo
+  (`chamarPino`, `chamarCrack`);
+- **ciclo:** o ponteiro `cuidar()` opcional (`nullptr` quando a ferramenta não precisa de passo no `loop()`).
 
-O despacho hoje é **explícito** (um `if/else if` por `mod` em `sessao.cpp`), não por tabela. Uma **tabela única de
-registro** (`FerramentaDef` com identidade + `chamar`/`cuidar`/`parar`) é o alvo futuro (ver `REFACTOR_PLAN.md`,
-Lote D-arq): removeria as listas de módulos repetidas, mas muda estrutura interna sem rede de testes — por isso é
-revisão manual, não fato.
+A tabela é a fonte única: `catalogoFerramentas` monta o catálogo a partir dela (agrupando por categoria),
+`chamarFerramenta` despacha por `mod`, `cuidarFerramentas` dá o passo de cada uma no `loop()` e `listarModulos`
+preenche os `modulos` do estado. `sessao.cpp` só trata o módulo `sistema` à parte (é o embutido, não uma ferramenta);
+`main.cpp` chama `cuidarFerramentas()` no `loop()`. Acrescentar uma ferramenta = um módulo em
+`firmware/src/ferramentas/` (com `chamar<Modulo>`/`cuidar` se tiver) + **uma linha** na tabela. A partida de cada
+parte do sistema usa `iniciar<Parte>()`; o `loop()` chama `cuidar<Parte>()`.
 
 ## Nomenclatura
 
