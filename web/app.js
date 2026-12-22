@@ -3,7 +3,7 @@
 // (Bluetooth/OTG, pela ponte EspzNativo). Moldura e componentes do tema XP (xp.css). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
+const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['capturas', 'Capturas', 'disk'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
 const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, crack: null };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
@@ -346,7 +346,7 @@ function drawFrame(force) {
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
-    group('Ferramentas', 'servers', tabLink('ferramentas')),
+    group('Ferramentas', 'servers', tabLink('ferramentas'), tabLink('capturas')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
       el('dt', {}, 'Conexão'), el('dd', {}, meioConexao()),
@@ -389,7 +389,7 @@ function drawPanel() {
   limparPiscar();
   const panel = $('panel');
   panel.replaceChildren();
-  ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ ferramentas: Ferramentas.draw, capturas: drawCapturas, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
 // ---------- salvar arquivo (download no navegador; Downloads/ESPZ pelo app Android) ----------
@@ -435,6 +435,31 @@ function lerCapturaLocal() {
   return null;
 }
 function limparCapturaLocal() { try { localStorage.removeItem(CRACK_LS); } catch { /* ignora */ } }
+
+const CAPTURAS_LS = 'espz-capturas';  // coleção de .hc22000 capturados, com o NOME DA REDE como id (um por rede)
+function lerCapturas() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CAPTURAS_LS) || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch { return {}; }
+}
+function guardarCaptura(c) {
+  const d = c && c.resultado;
+  if (!d || !d.capturou || !d.hc22000) return;
+  const id = d.rede || c.alvo?.ssid || c.alvo?.bssid || '(rede)';  // nome da rede = id; recaptura da mesma rede substitui
+  const col = lerCapturas();
+  col[id] = {
+    ssid: d.rede || c.alvo?.ssid || '', bssid: c.alvo?.bssid || '', canal: c.alvo?.canal ?? null,
+    tipo: d.tipo || '', hc22000: d.hc22000, quando: Date.now(),
+    segundos: d.segundos ?? 0, pacotes: d.pacotes ?? 0, doAlvo: d.doAlvo ?? 0, eapol: d.eapol ?? 0,
+  };
+  try { localStorage.setItem(CAPTURAS_LS, JSON.stringify(col)); } catch { /* storage cheio */ }
+}
+function apagarCapturaSalva(id) {
+  const col = lerCapturas();
+  delete col[id];
+  try { localStorage.setItem(CAPTURAS_LS, JSON.stringify(col)); } catch { /* ignora */ }
+}
 
 function criarCrackState() {
   const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true };
@@ -634,6 +659,7 @@ conexao.ouvir('crack', 'resultado', (d) => {
   c.emMonitor = true;
   c.resultado = d;
   salvarCapturaLocal(c);  // guarda p/ sobreviver ao recarregar a página (o app é a camada de armazenamento)
+  guardarCaptura(c);      // entra na coleção da aba Capturas, com o nome da rede como id
   Ferramentas.abrir('espzcrack');
   balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 ou quebre no PC.` : `Nada capturado (${d.pacotes ?? 0} pacotes).`,
     d.capturou ? 'ok' : 'info', 9000);
@@ -916,6 +942,55 @@ function drawPinos(panel) {
 const mapaPinos = () => el('table', { className: 'detailed pinos' },
   el('thead', {}, el('tr', {}, el('th', { className: 'fit' }, 'GPIO'), el('th', {}, 'Uso'))),
   el('tbody', {}, PINOS.map(([n, uso, c]) => el('tr', {}, el('td', { className: 'fit' }, String(n)), el('td', { className: c }, uso)))));
+
+// ---------- Capturas (os .hc22000 guardados, por nome da rede) ----------
+const tipoCurto = (t) => t === 'handshake' ? 'handshake' : t === 'pmkid+handshake' ? 'PMKID+handshake' : 'PMKID';
+
+// Carrega uma captura salva na ferramenta ESPZcrack para quebrar (no PC) ou exportar, e vai para a aba.
+function abrirNoCrack(e) {
+  const f = crackState();
+  limparTimersCaptura();
+  limparTimerHc();
+  f.hc = null;
+  const resultado = { capturou: true, tipo: e.tipo, hc22000: e.hc22000, rede: e.ssid,
+    segundos: e.segundos, pacotes: e.pacotes, doAlvo: e.doAlvo, eapol: e.eapol };
+  f.captura = {
+    alvo: { ssid: e.ssid || '(oculta)', bssid: e.bssid || '', canal: e.canal ?? '?', oculta: !e.ssid },
+    rodando: false, emMonitor: true, segundos: e.segundos ?? 0, segMax: 60,
+    pacotes: e.pacotes ?? 0, doAlvo: e.doAlvo ?? 0, eapol: e.eapol ?? 0, resultado, recuperada: true,
+  };
+  salvarCapturaLocal(f.captura);
+  Ferramentas.abrir('espzcrack');
+  go('ferramentas');
+}
+
+function drawCapturas(panel) {
+  panel.append(note('info', 'Os .hc22000 capturados ficam guardados aqui no aparelho (navegador), com o nome da rede como identificador — uma entrada por rede, a recaptura substitui. Só da sua rede: é estudo.'));
+  const col = lerCapturas();
+  const ids = Object.keys(col).sort((a, b) => (col[b].quando || 0) - (col[a].quando || 0));
+  if (!ids.length) {
+    panel.append(el('p', { className: 'empty' }, 'Nenhuma captura ainda. Capture um handshake na aba Ferramentas → ESPZcrack.'));
+    return;
+  }
+  for (const id of ids) {
+    const e = col[id];
+    const nome = e.ssid || id;
+    const quando = e.quando ? new Date(e.quando).toLocaleString('pt-BR') : '-';
+    const detalhe = [e.bssid || '(sem BSSID)', e.canal ? `canal ${e.canal}` : null, tipoCurto(e.tipo), quando]
+      .filter(Boolean).join(' · ');
+    const acoes = [
+      button('Salvar .hc22000', () => baixarTexto(`${(nome || 'rede').replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, e.hc22000), { ico: 'disk' }),
+      window.__ESPZ_PC__ === true ? button('Quebrar', () => abrirNoCrack(e), { ico: 'play', cls: 'primary' }) : null,
+      button('Apagar', async () => {
+        if (await ask('Capturas', `Apagar a captura de "${nome}"?`, 'Apagar', 'kill')) { apagarCapturaSalva(id); drawPanel(); }
+      }, { ico: 'trash' }),
+    ].filter(Boolean);
+    panel.append(fieldset(nome, el('div', {},
+      el('p', { className: 'muted' }, detalhe),
+      el('pre', { className: 'hc' }, e.hc22000),
+      el('div', { className: 'buttons' }, ...acoes))));
+  }
+}
 
 // ---------- Aparelho ----------
 function drawAparelho(panel) {
