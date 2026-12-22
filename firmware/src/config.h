@@ -40,3 +40,7 @@
 #define CRACK_DEAUTH_RAJADA 4           // quadros por destino em cada rajada
 #define CRACK_DEAUTH_ESTACOES 8         // estações distintas do alvo lembradas para deauth dirigido
 #define CRACK_DEAUTH_PAUSA_MS 3000      // ao ver EAPOL (handshake em andamento), pausa o deauth esse tempo p/ não cortar o M2
+// PCAP: quadros EAPOL crus guardados para exportar um .pcap (diagnóstico no Wireshark). 8 x 256 = 2 KB de RAM;
+// o .pcap em base64 cabe folgado no resultado (MAX_MENSAGEM 8192).
+#define CRACK_PCAP_QUADROS 8       // quantos quadros EAPOL crus guardar
+#define CRACK_PCAP_QUADRO_MAX 256  // bytes por quadro guardado

@@ -405,6 +405,28 @@ function baixarTexto(nome, texto) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// Salva um arquivo binário a partir de base64 (ex.: .pcap). No app Android usa a ponte (salvarBase64); no navegador
+// decodifica para bytes e baixa.
+function baixarBinarioB64(nome, b64) {
+  if (!b64) return;
+  if (NATIVO?.salvarBase64) {
+    const r = NATIVO.salvarBase64(nome, b64);
+    return r === false || r === 'false' ? showError(new Error(`Não deu para gravar ${nome}`)) : balloon(`Salvo em Downloads/ESPZ/${nome}`);
+  }
+  let bytes;
+  try {
+    const bin = atob(b64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } catch { return showError(new Error('pcap inválido')); }
+  const a = el('a', { href: URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.tcpdump.pcap' })), download: nome });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const nomeArquivoRede = (ssid) => (ssid || 'rede').replace(/[^\w-]+/g, '_') || 'rede';
+
 // ---------- ESPZcrack (Hub de Ferramentas) ----------
 let monitorTimer = null;
 let secTimer = null;
@@ -450,7 +472,7 @@ function guardarCaptura(c) {
   const col = lerCapturas();
   col[id] = {
     ssid: d.rede || c.alvo?.ssid || '', bssid: c.alvo?.bssid || '', canal: c.alvo?.canal ?? null,
-    tipo: d.tipo || '', hc22000: d.hc22000, quando: Date.now(),
+    tipo: d.tipo || '', hc22000: d.hc22000, pcap: d.pcap || '', quando: Date.now(),
     segundos: d.segundos ?? 0, pacotes: d.pacotes ?? 0, doAlvo: d.doAlvo ?? 0, eapol: d.eapol ?? 0,
   };
   try { localStorage.setItem(CAPTURAS_LS, JSON.stringify(col)); } catch { /* storage cheio */ }
@@ -816,7 +838,8 @@ function desenharCaptura(box, c) {
       note('ok', [el('b', {}, rotuloCaptura(r.tipo)), ' Linha(s) hc22000 (formato do hashcat):']),
       el('pre', { id: 'hc', className: 'hc' }, r.hc22000 || ''),
       el('div', { className: 'buttons' },
-        button('Salvar .hc22000', () => baixarTexto(`${(c.alvo.ssid || 'rede').replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, r.hc22000 || ''), { ico: 'disk' })),
+        button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(c.alvo.ssid)}.hc22000`, r.hc22000 || ''), { ico: 'disk' }),
+        ...(r.pcap ? [button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(c.alvo.ssid)}.pcap`, r.pcap), { ico: 'disk' })] : [])),
     );
     if (window.__ESPZ_PC__ === true) {
       filhos.push(desenharHashcat(r.hc22000 || ''));
@@ -830,6 +853,13 @@ function desenharCaptura(box, c) {
       note('info', `Nada capturado em ${segs}s (${pkts} pacotes no canal, ${alvoPkts} da sua rede, ${eapolPkts} EAPOL).`),
       dicaCrack(c, alvoPkts),
     );
+    if (r.pcap) {
+      filhos.push(
+        note('info', `${eapolPkts} quadro(s) EAPOL foram vistos mas o handshake não fechou. Salve o .pcap e abra no Wireshark para ver o que faltou (M2?).`),
+        el('div', { className: 'buttons' },
+          button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(c.alvo.ssid)}.pcap`, r.pcap), { ico: 'disk' })),
+      );
+    }
   } else if (!c.rodando) {
     filhos.push(note('info', 'Captura interrompida.'));
   } else if (!c.emMonitor) {
@@ -952,7 +982,7 @@ function abrirNoCrack(e) {
   limparTimersCaptura();
   limparTimerHc();
   f.hc = null;
-  const resultado = { capturou: true, tipo: e.tipo, hc22000: e.hc22000, rede: e.ssid,
+  const resultado = { capturou: true, tipo: e.tipo, hc22000: e.hc22000, pcap: e.pcap || '', rede: e.ssid,
     segundos: e.segundos, pacotes: e.pacotes, doAlvo: e.doAlvo, eapol: e.eapol };
   f.captura = {
     alvo: { ssid: e.ssid || '(oculta)', bssid: e.bssid || '', canal: e.canal ?? '?', oculta: !e.ssid },
@@ -979,7 +1009,8 @@ function drawCapturas(panel) {
     const detalhe = [e.bssid || '(sem BSSID)', e.canal ? `canal ${e.canal}` : null, tipoCurto(e.tipo), quando]
       .filter(Boolean).join(' · ');
     const acoes = [
-      button('Salvar .hc22000', () => baixarTexto(`${(nome || 'rede').replace(/[^\w-]+/g, '_') || 'rede'}.hc22000`, e.hc22000), { ico: 'disk' }),
+      button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(nome)}.hc22000`, e.hc22000), { ico: 'disk' }),
+      e.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(nome)}.pcap`, e.pcap), { ico: 'disk' }) : null,
       window.__ESPZ_PC__ === true ? button('Quebrar', () => abrirNoCrack(e), { ico: 'play', cls: 'primary' }) : null,
       button('Apagar', async () => {
         if (await ask('Capturas', `Apagar a captura de "${nome}"?`, 'Apagar', 'kill')) { apagarCapturaSalva(id); drawPanel(); }

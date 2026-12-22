@@ -26,6 +26,7 @@ object Arquivos {
 
     fun tipo(nome: String): String = when (nome.substringAfterLast('.', "").lowercase()) {
         "json" -> "application/json"
+        "pcap" -> "application/vnd.tcpdump.pcap"
         else -> "text/plain"
     }
 }

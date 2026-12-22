@@ -18,6 +18,9 @@
 
 #include <atomic>
 #include <string.h>
+#include <vector>
+
+#include <mbedtls/base64.h>
 
 #include "sistema.h"
 
@@ -66,6 +69,13 @@ static std::atomic<int> nEstacoes{0};
 static uint32_t ultimoDeauth = 0;
 static std::atomic<uint32_t> deauthEnviados{0};
 static std::atomic<uint32_t> ultimoEapol{0};  // quando chegou o último EAPOL (p/ pausar o deauth e não cortar o handshake)
+
+// PCAP: guarda os quadros EAPOL crus vistos (diagnóstico). Escrito só na tarefa do Wi-Fi (callback serializado, um
+// único escritor) e lido no fim, com o monitor já desligado — por isso não precisa do crackMux.
+static uint8_t pcapQuadros[CRACK_PCAP_QUADROS][CRACK_PCAP_QUADRO_MAX];
+static uint16_t pcapLens[CRACK_PCAP_QUADROS];
+static uint32_t pcapTs[CRACK_PCAP_QUADROS];
+static std::atomic<int> nPcap{0};
 
 bool crackOcupado() { return fase.load(std::memory_order_acquire) != Fase::OCIOSO; }
 bool crackCapturando() { return fase.load(std::memory_order_acquire) == Fase::CAPTURANDO; }
@@ -196,6 +206,17 @@ static void aoReceber(void *buf, wifi_promiscuous_pkt_type_t tipo) {
   if (len < hdr + 8 || memcmp(p + hdr, snap, 8) != 0) return;
   eapols.fetch_add(1, std::memory_order_relaxed);
   ultimoEapol.store(millis(), std::memory_order_relaxed);  // handshake em andamento: a rajada de deauth segura um pouco
+  // Guarda o quadro EAPOL cru para o .pcap (até CRACK_PCAP_QUADROS). Único escritor (callback do Wi-Fi), sem lock.
+  {
+    int np = nPcap.load(std::memory_order_relaxed);
+    if (np < CRACK_PCAP_QUADROS) {
+      int cl = len > CRACK_PCAP_QUADRO_MAX ? CRACK_PCAP_QUADRO_MAX : len;
+      memcpy(pcapQuadros[np], p, cl);
+      pcapLens[np] = (uint16_t)cl;
+      pcapTs[np] = millis();
+      nPcap.store(np + 1, std::memory_order_release);
+    }
+  }
 
   const uint8_t *eapol = p + hdr + 8;             // version(1) type(1) length(2)
   if (len < (int)(eapol - p) + 4 || eapol[1] != 3) return;  // type 3 = EAPOL-Key
@@ -347,6 +368,38 @@ static void terminar() {
   redePausar(false);  // a rede volta a cuidar do Wi-Fi de casa
 }
 
+// ---------------------------------------------------------------- pcap
+
+static void put32(std::vector<uint8_t> &v, uint32_t x) {
+  v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); v.push_back((x >> 16) & 0xFF); v.push_back((x >> 24) & 0xFF);
+}
+static void put16(std::vector<uint8_t> &v, uint16_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); }
+
+// Serializa os quadros EAPOL guardados num .pcap (LINKTYPE_IEEE802_11 = 105) em base64, para abrir no Wireshark.
+// Lido no fim da captura (monitor desligado), sem lock. Devolve false se não houver quadro.
+static bool montarPcap(String &fora) {
+  int n = nPcap.load(std::memory_order_acquire);
+  if (n <= 0) return false;
+  std::vector<uint8_t> v;
+  v.reserve(24 + (size_t)n * (16 + 160));
+  put32(v, 0xA1B2C3D4); put16(v, 2); put16(v, 4);             // magic, versão 2.4
+  put32(v, 0); put32(v, 0); put32(v, 65535); put32(v, 105);  // thiszone, sigfigs, snaplen, network = 802.11
+  for (int i = 0; i < n; i++) {
+    uint32_t dt = pcapTs[i] - capturaDesde;                   // tempo relativo ao início do monitor
+    put32(v, dt / 1000);
+    put32(v, (dt % 1000) * 1000);
+    put32(v, pcapLens[i]);
+    put32(v, pcapLens[i]);
+    v.insert(v.end(), pcapQuadros[i], pcapQuadros[i] + pcapLens[i]);
+  }
+  size_t olen = 0;
+  mbedtls_base64_encode(nullptr, 0, &olen, v.data(), v.size());  // mede
+  std::vector<uint8_t> out(olen + 1);
+  if (mbedtls_base64_encode(out.data(), out.size(), &olen, v.data(), v.size()) != 0) return false;
+  fora = String((const char *)out.data(), olen);
+  return true;
+}
+
 // Monta os dados do resultado a partir do estado atual (que persiste depois de terminar a captura). Usado tanto no
 // fim da captura quanto para reenviar a quem reconecta.
 static void montarResultado(JsonDocument &j) {
@@ -399,6 +452,9 @@ static void montarResultado(JsonDocument &j) {
   j["pacotes"] = pacotes.load(std::memory_order_relaxed);
   j["doAlvo"] = doAlvo.load(std::memory_order_relaxed);
   j["eapol"] = eapols.load(std::memory_order_relaxed);
+  // .pcap dos quadros EAPOL vistos (diagnóstico no Wireshark), mesmo quando não fechou o handshake.
+  String pc;
+  if (montarPcap(pc)) j["pcap"] = pc;
 }
 
 static void resultado() {
@@ -478,6 +534,7 @@ bool chamarCrack(const char *fn, Args a, JsonVariant valor, String &erro) {
     ultimoDeauth = 0;
     deauthEnviados.store(0, std::memory_order_relaxed);
     ultimoEapol.store(0, std::memory_order_relaxed);
+    nPcap.store(0, std::memory_order_relaxed);
     temResultado = false;
     pacotes.store(0, std::memory_order_relaxed);
     doAlvo.store(0, std::memory_order_relaxed);

@@ -220,11 +220,14 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
 
     // ---- arquivos ----
 
-    /** Chamado pela ponte (fora da thread principal). */
-    fun salvarArquivo(nome: String, texto: String): Boolean {
+    /** Chamado pela ponte (fora da thread principal). Texto gravado como UTF-8. */
+    fun salvarArquivo(nome: String, texto: String): Boolean = salvarArquivoBytes(nome, texto.toByteArray(Charsets.UTF_8))
+
+    /** Grava bytes crus em Downloads/ESPZ (ex.: .pcap). */
+    fun salvarArquivoBytes(nome: String, bytes: ByteArray): Boolean {
         val arquivo = Arquivos.nomeSeguro(nome)
         val ok = try {
-            if (Build.VERSION.SDK_INT >= 29) salvarMediaStore(arquivo, texto) else salvarAntigo(arquivo, texto)
+            if (Build.VERSION.SDK_INT >= 29) salvarMediaStore(arquivo, bytes) else salvarAntigo(arquivo, bytes)
         } catch (_: Exception) {
             false
         }
@@ -235,7 +238,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     }
 
     @RequiresApi(29)
-    private fun salvarMediaStore(nome: String, texto: String): Boolean {
+    private fun salvarMediaStore(nome: String, bytes: ByteArray): Boolean {
         val valores = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, nome)
             put(MediaStore.MediaColumns.MIME_TYPE, Arquivos.tipo(nome))
@@ -246,7 +249,7 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
         return try {
             val saida = contentResolver.openOutputStream(uri)
                 ?: throw IOException("Falha ao abrir fluxo de saída")
-            saida.use { it.write(texto.toByteArray(Charsets.UTF_8)) }
+            saida.use { it.write(bytes) }
             val pronto = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             contentResolver.update(uri, pronto, null, null)
             true
@@ -257,14 +260,14 @@ class MainActivity : ComponentActivity(), Ble.Ouvinte {
     }
 
     @Suppress("DEPRECATION")
-    private fun salvarAntigo(nome: String, texto: String): Boolean {
+    private fun salvarAntigo(nome: String, bytes: ByteArray): Boolean {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             naPrincipal { pedirEscrita.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
             return false
         }
         val pasta = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ESPZ")
         if (!pasta.isDirectory && !pasta.mkdirs()) return false
-        File(pasta, nome).writeText(texto, Charsets.UTF_8)
+        File(pasta, nome).writeBytes(bytes)
         return true
     }
 }

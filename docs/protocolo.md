@@ -109,7 +109,7 @@ entrada e a captura do ESPZcrack para.
 ← {"t":"evento","mod":"crack","nome":"redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
 ← {"t":"evento","mod":"crack","nome":"capturando","dados":{"ssid":"Casa","canal":6,"segundos":60,"deauth":true}}   o BT vai cair já já
 ← {"t":"evento","mod":"crack","nome":"progresso","dados":{"pacotes":312,"doAlvo":40,"eapol":2,"deauth":36,"estacoes":2,"segundos":18,"rodando":true}}
-← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","rede":"Casa","segundos":18,"pacotes":420,"doAlvo":420,"eapol":2}}
+← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","pcap":"<base64>","rede":"Casa","segundos":18,"pacotes":420,"doAlvo":420,"eapol":2}}
 ← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
 ← {"t":"historico","linhas":["12s ESPZ 0.4.0 pronto","..."]}        enviado ao autenticar
 ← {"t":"log","linha":"12s Wi-Fi conectado: http://10.9.21.14"}
@@ -134,7 +134,9 @@ real, nada de material de captura fica gravado no aparelho. Categorias atuais: *
     própria rede. `deauth:false` volta à captura passiva (espera uma (re)conexão natural). Vai avisando
     `crack/progresso` (pacotes, doAlvo, eapol, deauth enviados, estações, segundos) e, ao pegar, manda `crack/resultado` com `tipo`
     (`pmkid`, `handshake` ou `pmkid+handshake`) e o `hc22000` (uma ou duas linhas) para quebrar no PC
-    (`hashcat -m 22000`) ou no A23. **Desliga o Bluetooth durante a captura:** com Wi-Fi e BT juntos o SDK obriga o modem sleep e o RX fica
+    (`hashcat -m 22000`) ou no A23. O resultado também traz `pcap`: um `.pcap` (base64, LINKTYPE_IEEE802_11) com os
+    quadros EAPOL vistos (até `CRACK_PCAP_QUADROS`), para abrir no Wireshark e diagnosticar uma captura que não fechou;
+    vem mesmo quando `capturou:false`, se algum EAPOL apareceu. **Desliga o Bluetooth durante a captura:** com Wi-Fi e BT juntos o SDK obriga o modem sleep e o RX fica
     quase morto (~1 pacote/s), perdendo o handshake; sem BT o Wi-Fi fica em RX contínuo e pega o handshake. Por isso a
     captura avisa antes (`crack/capturando`), roda **sozinha** por até `CRACK_CAPTURA_MAX_S` mesmo com o app caído, e
     guarda o resultado; o BT volta ao terminar e o resultado é reenviado a quem reconectar. O handshake só aparece
@@ -155,6 +157,7 @@ objeto `EspzNativo`; a página usa ele no lugar do WebSocket quando ele existe.
 | `EspzNativo.enviar(json)` | manda uma mensagem inteira; o app divide em pedaços |
 | `EspzNativo.versao()` | versão do app |
 | `EspzNativo.salvar(nome, texto)` | grava um arquivo de texto em Downloads/ESPZ (a WebView não baixa `blob:`) |
+| `EspzNativo.salvarBase64(nome, base64)` | grava um arquivo binário (base64) em Downloads/ESPZ, ex.: o `.pcap` |
 
 | App → página | Quando |
 |---|---|

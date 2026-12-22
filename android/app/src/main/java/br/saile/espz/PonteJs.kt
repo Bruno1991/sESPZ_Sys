@@ -1,5 +1,6 @@
 package br.saile.espz
 
+import android.util.Base64
 import android.webkit.JavascriptInterface
 
 /**
@@ -36,5 +37,19 @@ class PonteJs(private val activity: MainActivity) {
             return false
         }
         return activity.salvarArquivo(nome, texto)
+    }
+
+    /** Grava um arquivo binário (base64) em Downloads/ESPZ; devolve true se gravou. Ex.: .pcap. */
+    @JavascriptInterface
+    fun salvarBase64(nome: String?, base64: String?): Boolean {
+        if (nome.isNullOrBlank() || base64.isNullOrEmpty()) return false
+        if (base64.length > MAXIMO_ARQUIVO_BYTES * 2) return false  // base64 cresce ~4/3; corte generoso
+        val bytes = try {
+            Base64.decode(base64, Base64.DEFAULT)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        if (bytes.size > MAXIMO_ARQUIVO_BYTES) return false
+        return activity.salvarArquivoBytes(nome, bytes)
     }
 }
