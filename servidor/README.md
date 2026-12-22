@@ -13,8 +13,11 @@ Bluetooth. Serve para usar o ESPZ no computador e, principalmente, para não per
   protocolo inteiro (ver [`docs/protocolo.md`](../docs/protocolo.md)).
 - Guarda **todo o tráfego** (ida e volta) e os **erros de JavaScript** da página num banco SQLite
   (`servidor/espz_log.sqlite`, fora do git), para caçar bugs no app. Veja em `http://localhost:8765/logs`.
-- Tem a ferramenta **testar .hc22000** em `http://localhost:8765/crack`: cola as linhas `WPA*01`/`WPA*02` que o
-  ESPZcrack capturou e roda o **hashcat** (rockyou.txt + best64.rule) na GPU; mostra o andamento e a senha, se achar.
+- Dá suporte às **ferramentas de PC do hub** (só aparecem quando a página é servida por aqui): o **Gerador de
+  wordlist** (gera combinações de um conjunto de caracteres e grava em `servidor/wordlists/`) e o **Crack**
+  (roda o **hashcat** sobre o `.hc22000` de uma captura, com a wordlist escolhida). As rotas são `/crack/wordlists`,
+  `/crack/wordlist/gerar`, `/crack/wordlist/apagar`, `/crack/run`, `/crack/status` e `/crack/parar`. **Não há mais a
+  página `/crack`** — tudo é no hub.
 
 Só usa a biblioteca padrão do Python + `pyserial` (já instalado no `.venv` do projeto). O WebSocket é implementado
 à mão (RFC 6455 mínimo) para reaproveitar a página `web/` sem alterá-la — a captura de erros de JS é injetada só
@@ -38,12 +41,18 @@ rode `--parar` antes — ele encerra o servidor em execução e devolve a porta.
 `servidor/espz_servidor.pids` (fora do git); só processos python vivos são encerrados.
 
 > A COM3 tem que ser o CP2102 (`VID_10C4`) — o celular Samsung também cria uma porta COM. Confira com
-> `.venv/Scripts/python -m serial.tools.list_ports -v`. Sem o ESP plugado o servidor sobe mesmo assim (só `/crack`
-> e `/logs`).
+> `.venv/Scripts/python -m serial.tools.list_ports -v`. Sem o ESP plugado o servidor sobe mesmo assim (só o
+> hub/`/logs`).
 
-## Testar .hc22000 (hashcat)
+## Crack e Gerador de wordlist (hashcat)
 
-A página `/crack` precisa do **hashcat**, da **rockyou.txt** e da **best64.rule** (esta vem com o hashcat). O
+As ferramentas **Crack** e **Gerador de wordlist** ficam no hub (aba Ferramentas → categoria **Ferramentas do PC**,
+só quando a página é servida pelo PC). O Gerador combina os caracteres que você informar (números, letras e
+especiais, separados por vírgula) por produto cartesiano, nos comprimentos escolhidos, e grava em
+`servidor/wordlists/` (teto de segurança: 10 milhões de senhas / 256 MB por arquivo). O Crack escolhe uma captura
+(`.hc22000`) e uma wordlist e roda o hashcat.
+
+O Crack precisa do **hashcat**, da **rockyou.txt** e da **best64.rule** (esta vem com o hashcat). O
 servidor acha o `hashcat.exe` pelo `PATH`, por `C:\dev\hashcat*\hashcat.exe` ou pela variável `HASHCAT`, e procura a
 rockyou em `servidor/wordlists/rockyou.txt` (fora do git). Para montar:
 

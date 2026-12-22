@@ -31,15 +31,23 @@ const Ferramentas = (() => {
     drawPanel();
   };
 
+  // Ferramentas de PC (só no servidor do PC): não vêm do catálogo do firmware, o app as acrescenta ao menu.
+  const categoriasPc = () => (window.__ESPZ_PC__ !== true ? [] : [{
+    nome: 'Ferramentas do PC', icone: 'disk', ferramentas: [
+      { id: 'wordlist', titulo: 'Gerador de wordlist', icone: 'disk',
+        descricao: 'Combina números, letras e caracteres que você escolher numa wordlist, para mirar o padrão da sua senha.' },
+      { id: 'hashcat', titulo: 'Crack (hashcat)', icone: 'key',
+        descricao: 'Quebra o .hc22000 de uma captura sua com a wordlist escolhida, no hashcat do PC. Só na sua rede.' },
+    ],
+  }]);
+
   function draw(panel) {
     const f = inicio();
-    if (f.tela === 'espzcrack') {
+    const telas = { espzcrack: drawCrack, pinos: drawPinos, hashcat: drawHashcatTool, wordlist: drawWordlist };
+    const fn = telas[f.tela];
+    if (fn) {
       panel.append(el('div', { className: 'row' }, button('‹ Voltar ao hub', voltar, { cls: 'small' })));
-      return drawCrack(panel);
-    }
-    if (f.tela === 'pinos') {
-      panel.append(el('div', { className: 'row' }, button('‹ Voltar ao hub', voltar, { cls: 'small' })));
-      return drawPinos(panel);
+      return fn(panel);
     }
     drawMenu(panel, f);
   }
@@ -59,7 +67,7 @@ const Ferramentas = (() => {
       return;
     }
     let exibiu = false;
-    for (const cat of catalogo) {
+    for (const cat of [...catalogo, ...categoriasPc()]) {
       const itens = cat.ferramentas || [];
       if (!itens.length) continue;
       exibiu = true;

@@ -548,7 +548,20 @@ function criarCrackState() {
   return base;
 }
 const crackState = () => (state.crack ||= criarCrackState());
-const renderCrack = () => { if (Ferramentas.ativa('espzcrack')) drawPanel(); };
+const renderSe = (id) => { if (Ferramentas.ativa(id)) drawPanel(); };
+const renderCrack = () => renderSe('espzcrack');
+const renderHashcatTool = () => renderSe('hashcat');
+const renderWordlist = () => renderSe('wordlist');
+// Cache das wordlists do servidor, compartilhado pelas ferramentas Crack e Gerador (nenhuma é dona do dado).
+const wlCache = () => (state.wlc ||= { listas: null, carregando: false, temRegra: true });
+// Estado da ferramenta Crack (hashcat): só a seleção (captura, wordlist escolhida e regra best64).
+const crackToolState = () => {
+  const f = crackState();
+  f.ht ||= { capId: '', lista: '', regra: true };
+  return f.ht;
+};
+// Estado da ferramenta Gerador de wordlist (apenas o formulário).
+const wordlistState = () => (state.wl ||= { nome: '', numeros: '', letras: '', especiais: '', min: 8, max: 8, gerando: false });
 let hcReatado = false;  // só tenta reatar ao job do hashcat uma vez por carga da página
 
 function rotuloCaptura(tipo) {
@@ -605,14 +618,15 @@ function pollHashcat(jid) {
       f.hc.restante = st.restante || '';
       f.hc.saida = Array.isArray(st.saida) ? st.saida : [];
       f.hc.achou = Array.isArray(st.achou) ? st.achou : [];
-      if (['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado)) limparTimerHc();
-      atualizarCapturaCrack();
+      const terminou = ['achou', 'nao', 'erro', 'parado', 'desconhecido'].includes(f.hc.estado);
+      if (terminou) { limparTimerHc(); renderHashcatTool(); }  // render cheio reabilita o formulário
+      else atualizarProgressoHashcat();                        // enquanto roda, troca só a caixa de progresso
     } catch (err) {
       limparTimerHc();
       if (f.hc) {
         f.hc.estado = 'erro';
         f.hc.erro = err?.message || 'Falha ao consultar hashcat.';
-        atualizarCapturaCrack();
+        renderHashcatTool();
       }
     }
   };
@@ -637,25 +651,25 @@ async function reatarHashcat() {
       recuperado: true,
     };
     if (st.estado === 'rodando') pollHashcat(st.id);
-    renderCrack();
+    renderHashcatTool();
   } catch { /* servidor sem job ou fora do ar */ }
 }
 
-async function iniciarHashcat(hcTexto) {
+async function iniciarHashcat(hcTexto, wordlist, regra) {
   limparTimerHc();
   const f = crackState();
-  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null };
-  atualizarCapturaCrack();
+  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null, wordlist };
+  renderHashcatTool();
   try {
     const resp = await fetch('/crack/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hc: hcTexto }),
+      body: JSON.stringify({ hc: hcTexto, wordlist: wordlist || '', regra: regra !== false }),
     });
     const j = await resp.json();
     if (!resp.ok || j.erro) {
       f.hc = { estado: 'erro', erro: j.erro || `Erro HTTP ${resp.status}`, saida: [], achou: [] };
-      atualizarCapturaCrack();
+      renderHashcatTool();
       return;
     }
     f.hc.id = j.id;
@@ -663,7 +677,7 @@ async function iniciarHashcat(hcTexto) {
     pollHashcat(j.id);
   } catch (err) {
     f.hc = { estado: 'erro', erro: err?.message || 'Falha ao iniciar hashcat.', saida: [], achou: [] };
-    atualizarCapturaCrack();
+    renderHashcatTool();
   }
 }
 
@@ -672,7 +686,7 @@ async function pararHashcat() {
   const f = crackState();
   if (f.hc) { f.hc.estado = 'parado'; }
   limparTimerHc();
-  atualizarCapturaCrack();
+  renderHashcatTool();
 }
 
 conexao.ouvir('crack', 'capturando', (d) => {
@@ -753,15 +767,9 @@ function avisoTransporteCrack() {
 
 function drawCrack(panel) {
   const f = crackState();
-  if (window.__ESPZ_PC__ === true && !hcReatado) { hcReatado = true; reatarHashcat(); }
   panel.append(note('info', 'Capture só a SUA rede, para estudar a força da senha. O alvo vem da varredura e nenhum material de captura fica gravado no ESP.'));
   panel.append(avisoTransporteCrack());
   if (f.captura) return drawCapturaCrack(panel, f, f.captura);
-
-  // Quebra do hashcat reatada do servidor sem captura carregada (página recarregada): mostra o job avulso.
-  if (window.__ESPZ_PC__ === true && f.hc) {
-    panel.append(desenharHashcat(''));
-  }
 
   const alvo = f.alvo;
   const alvoConteudo = alvo
@@ -795,13 +803,26 @@ function drawCrack(panel) {
     : 'Sem deauth (passivo): CONECTE um aparelho à rede alvo (ou reconecte o seu na banda 2,4 GHz) para o roteador mandar o handshake com o PMKID.'));
 }
 
+// Intensidade do sinal (dBm) como barra de carregamento: −90 dBm ≈ 0%, −30 dBm ≈ 100%.
+function nivelSinal(rssi) {
+  if (typeof rssi !== 'number') return 0;
+  return Math.max(0, Math.min(100, Math.round((rssi + 90) / 60 * 100)));
+}
+function barraSinal(rssi) {
+  const pct = nivelSinal(rssi);
+  const cls = pct >= 66 ? 'sinal-forte' : pct >= 33 ? 'sinal-media' : 'sinal-fraca';
+  return el('div', { className: 'sinal', title: `${rssi} dBm` },
+    el('div', { className: 'sinal-barra ' + cls, style: `width:${pct}%` }),
+    el('span', { className: 'sinal-txt' }, `${rssi} dBm`));
+}
+
 function drawListaCrack(panel, f) {
   if (!f.redes.length) { panel.append(el('p', { className: 'empty' }, 'Nenhuma rede encontrada.')); return; }
   const linha = (r) => el('tr', {},
     el('td', { className: 'name' }, r.oculta ? el('i', {}, '(oculta)') : r.ssid, el('br'), el('small', { className: 'muted' }, r.bssid)),
     el('td', { className: 'fit' }, el('span', { className: 'seg seg-' + (r.seguranca === 'aberta' ? 'aberta' : r.seguranca.startsWith('WEP') ? 'fraca' : 'ok') }, r.seguranca)),
     el('td', { className: 'fit' }, `ch ${r.canal}`),
-    el('td', { className: 'fit' }, `${r.rssi} dBm`),
+    el('td', { className: 'fit sinal-cel' }, barraSinal(r.rssi)),
     el('td', { className: 'fit' }, r.seguranca === 'aberta' || r.oculta ? '' :
       button('Escolher', () => { f.alvo = r; renderCrack(); }, { cls: 'small' })));
   panel.append(fieldset(`Redes encontradas (${f.redes.length})`,
@@ -825,56 +846,238 @@ function drawCapturaCrack(panel, f, c) {
   desenharCaptura(box, c);
 }
 
-function desenharHashcat(hcTexto) {
-  const f = crackState();
-  const hc = f.hc;
-  const filhos = [];
-  const botaoRodar = () => hcTexto
-    ? el('div', { className: 'buttons' }, button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto), { ico: 'play', cls: 'primary' }))
-    : note('info', 'Sem .hc22000 nesta sessão (a página foi recarregada). Faça uma nova captura para gerar um e quebrar de novo.');
+const tamArquivo = (b) => (b >= 1048576 ? `${fmt(b / 1048576)} MB` : b >= 1024 ? kb(b) : `${b} B`);
+const WL_TETO_LINHAS = 10000000;  // só para o aviso do preview; manter igual a WL_CAP_LINHAS do servidor (a validação real é lá)
 
-  if (!hc) {
-    filhos.push(botaoRodar());
-  } else if (hc.estado === 'iniciando' || hc.estado === 'rodando') {
+// Nós do progresso/resultado do job do hashcat (sem o botão de rodar; a ferramenta Crack monta o formulário).
+function progressoHashcat() {
+  const hc = crackState().hc;
+  if (!hc) return [];
+  const filhos = [];
+  if (hc.recuperado) filhos.push(note('info', 'Quebra recuperada do servidor (a página havia sido fechada).'));
+  if (hc.estado === 'iniciando' || hc.estado === 'rodando') {
     const barra = typeof hc.progresso === 'number'
       ? el('progress', { max: 100, value: Math.min(100, Math.max(0, hc.progresso)) })
       : el('progress');
-    const partes = ['Fase: Hashcat (rockyou + best64)'];
+    const partes = [`Fase: Hashcat${hc.wordlist ? ` (${hc.wordlist})` : ''}`];
     if (typeof hc.progresso === 'number') partes.push(`${fmt(hc.progresso)}%`);
     if (hc.velocidade) partes.push(hc.velocidade);
     if (hc.restante) partes.push(`restante: ${hc.restante}`);
     partes.push(`${hc.segundos ?? 0}s`);
     filhos.push(
-      el('div', { className: 'crack-prog' },
-        barra,
-        el('p', { className: 'muted crack-fase' }, partes.join(' · '))),
-      el('div', { className: 'buttons' },
-        button('Parar hashcat', pararHashcat, { ico: 'stop' })),
-    );
+      el('div', { className: 'crack-prog' }, barra, el('p', { className: 'muted crack-fase' }, partes.join(' · '))),
+      el('div', { className: 'buttons' }, button('Parar hashcat', pararHashcat, { ico: 'stop' })));
+  } else if (hc.estado === 'achou') {
+    filhos.push(
+      el('div', { className: 'crack-prog' }, el('progress', { max: 100, value: 100 })),
+      note('ok', 'Senha encontrada pelo hashcat:'),
+      el('pre', { className: 'hc' }, (hc.achou || []).join('\n')));
+  } else if (hc.estado === 'nao') {
+    filhos.push(note('info', 'Senha não encontrada com esta wordlist.'));
+  } else if (hc.estado === 'parado') {
+    filhos.push(note('info', 'Hashcat interrompido.'));
   } else {
-    if (hc.estado === 'achou') {
-      filhos.push(
-        el('div', { className: 'crack-prog' }, el('progress', { max: 100, value: 100 })),
-        note('ok', 'Senha encontrada pelo hashcat:'),
-        el('pre', { className: 'hc' }, (hc.achou || []).join('\n')),
-      );
-    } else if (hc.estado === 'nao') {
-      filhos.push(note('info', 'Senha não encontrada na rockyou + best64.'));
-    } else if (hc.estado === 'parado') {
-      filhos.push(note('info', 'Hashcat interrompido.'));
-    } else {
-      filhos.push(note('error', hc.erro || 'Erro ao executar o hashcat.'));
+    filhos.push(note('error', hc.erro || 'Erro ao executar o hashcat.'));
+  }
+  if (hc.saida && hc.saida.length) filhos.push(el('pre', { className: 'hc-out' }, hc.saida.join('\n')));
+  return filhos;
+}
+
+// Troca só a caixa de progresso do hashcat (usado no polling, para não reconstruir o formulário/dropdowns a cada 2 s).
+function atualizarProgressoHashcat() {
+  const box = $('hc-prog');
+  if (!box) return renderHashcatTool();
+  box.replaceChildren(...progressoHashcat());
+}
+
+// Abre a ferramenta Crack já com a captura escolhida (vinda da captura recém-feita).
+function abrirCrackComCaptura(c) {
+  const d = c.resultado || {};
+  const id = d.rede || c.alvo?.ssid || c.alvo?.bssid || '(rede)';
+  guardarCaptura(c);
+  abrirNoCrack(id);
+}
+
+// Lista as wordlists do servidor (compartilhada entre as ferramentas Crack e Gerador).
+async function carregarWordlists() {
+  const c = wlCache();
+  if (c.carregando) return;
+  c.carregando = true;
+  try {
+    const j = await (await fetch('/crack/wordlists')).json();
+    c.listas = Array.isArray(j.wordlists) ? j.wordlists : [];
+    c.temRegra = j.temRegra !== false;
+    const ht = crackToolState();
+    if (!ht.lista || !c.listas.some((w) => w.nome === ht.lista)) {
+      ht.lista = (j.rockyou && c.listas.some((w) => w.nome === j.rockyou)) ? j.rockyou : (c.listas[0]?.nome || '');
     }
-    filhos.push(botaoRodar());
+  } catch { c.listas = c.listas || []; }
+  c.carregando = false;
+  renderHashcatTool();
+  renderWordlist();
+}
+
+// ---------- ferramenta Crack (hashcat no PC) ----------
+function drawHashcatTool(panel) {
+  if (window.__ESPZ_PC__ !== true) {
+    panel.append(note('info', 'A ferramenta Crack roda o hashcat no PC. Abra o app pelo servidor do PC (USB) para usá-la.'));
+    return;
+  }
+  const f = crackState();
+  const ht = crackToolState();
+  const c = wlCache();
+  if (!hcReatado) { hcReatado = true; reatarHashcat(); }
+  if (c.listas === null) carregarWordlists();
+
+  panel.append(note('info', 'Quebra de senha com hashcat no PC — só da SUA rede, estudo. Escolha a captura (.hc22000) e a wordlist.'));
+
+  const campos = [];
+  const col = lerCapturas();
+  const ids = Object.keys(col).sort((a, b) => (col[b].quando || 0) - (col[a].quando || 0));
+  if (ht.capId && !col[ht.capId]) ht.capId = '';
+  if (!ht.capId && ids.length) ht.capId = ids[0];
+  const capSel = ht.capId && col[ht.capId] ? col[ht.capId] : null;
+
+  if (!ids.length) {
+    campos.push(note('info', 'Nenhuma captura guardada. Capture um handshake (ferramenta Captura de handshake) ou importe um .hc22000 na aba Capturas.'));
+  } else {
+    const opc = ids.map((id) => [id, `${col[id].ssid || id} · ${tipoCurto(col[id].tipo)}`]);
+    const dd = dropdown({ 'aria-label': 'Captura a quebrar' }, opc, ht.capId);
+    dd.select.addEventListener('change', () => { ht.capId = dd.select.value; renderHashcatTool(); });
+    campos.push(el('div', { className: 'field' }, el('label', {}, 'Captura (.hc22000 / .pcap):'), dd.wrap));
+    if (capSel) {
+      campos.push(el('p', { className: 'muted' },
+        `${capSel.bssid || '(sem BSSID)'} · ${tipoCurto(capSel.tipo)}${capSel.pcap ? ' · tem .pcap' : ''}`));
+    }
   }
 
-  if (hc && hc.recuperado) {
-    filhos.unshift(note('info', 'Quebra recuperada do servidor (a página havia sido fechada).'));
+  const listas = c.listas;
+  if (c.carregando && listas === null) {
+    campos.push(el('p', { className: 'muted' }, 'Carregando wordlists…'));
+  } else if (!(listas && listas.length)) {
+    campos.push(note('info', 'Nenhuma wordlist no servidor. Gere uma no Gerador de wordlist (ou coloque rockyou.txt em servidor/wordlists/).'));
+  } else {
+    const opc = listas.map((w) => [w.nome, `${w.nome} (${tamArquivo(w.bytes)})`]);
+    const dd = dropdown({ 'aria-label': 'Wordlist' }, opc, ht.lista);
+    dd.select.addEventListener('change', () => { ht.lista = dd.select.value; });
+    campos.push(el('div', { className: 'field' }, el('label', {}, 'Wordlist:'), dd.wrap));
+    if (c.temRegra) {
+      campos.push(el('label', { className: 'crack-deauth' },
+        el('input', { type: 'checkbox', checked: ht.regra !== false, onchange: (e) => { ht.regra = e.target.checked; } }),
+        ' Aplicar regra best64 (gera variações de cada palavra — mais lento, acha mais senhas)'));
+    }
   }
-  if (hc && hc.saida && hc.saida.length) {
-    filhos.push(el('pre', { className: 'hc-out' }, hc.saida.join('\n')));
+
+  const hc = f.hc;
+  const rodando = hc && (hc.estado === 'iniciando' || hc.estado === 'rodando');
+  const hcTexto = capSel ? (capSel.hc22000 || '') : '';
+  campos.push(el('div', { className: 'buttons' },
+    button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto, ht.lista, ht.regra),
+      { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || !(listas && listas.length) }),
+    button('Importar .hc22000', () => escolherEImportarHc(), { ico: 'disk' })));
+
+  panel.append(fieldset('Quebrar captura', ...campos));
+  if (f.hc) panel.append(fieldset('Hashcat', el('div', { id: 'hc-prog' }, ...progressoHashcat())));
+}
+
+// ---------- ferramenta Gerador de wordlist (no PC) ----------
+function drawWordlist(panel) {
+  if (window.__ESPZ_PC__ !== true) {
+    panel.append(note('info', 'O Gerador de wordlist grava arquivos no PC. Abra o app pelo servidor do PC (USB) para usá-lo.'));
+    return;
   }
-  return fieldset('Quebra no PC (hashcat)', ...filhos);
+  const w = wordlistState();
+  panel.append(note('info', 'Gera uma wordlist combinando os caracteres que você informar (produto cartesiano), para mirar o padrão da SUA senha. Separe por vírgula.'));
+
+  const estimativa = el('p', { className: 'muted' }, '');
+  const tokensAtuais = () => {
+    const vistos = [];
+    for (const campoVal of [w.numeros, w.letras, w.especiais]) {
+      for (const t of String(campoVal || '').split(',')) {
+        const s = t.trim();
+        if (s && !vistos.includes(s)) vistos.push(s);
+      }
+    }
+    return vistos;
+  };
+  const atualizarEstimativa = () => {
+    const tk = tokensAtuais();
+    const mn = Math.max(1, Math.min(32, w.min | 0));
+    const mx = Math.max(mn, Math.min(32, w.max | 0));
+    if (!tk.length) { estimativa.textContent = 'Informe ao menos um caractere.'; return; }
+    let linhas = 0, bytes = 0;
+    const somaTok = tk.reduce((s, t) => s + t.length, 0);
+    for (let L = mn; L <= mx; L++) {
+      const comb = Math.pow(tk.length, L);
+      linhas += comb;
+      bytes += comb * L * (somaTok / tk.length) + comb;
+    }
+    estimativa.textContent = linhas > WL_TETO_LINHAS
+      ? `${tk.length} caracteres · ${fmt(linhas)} senhas — acima do teto (10 milhões); reduza os caracteres ou o comprimento`
+      : `${tk.length} caracteres · ${fmt(linhas)} senhas · ~${tamArquivo(bytes)}`;
+  };
+
+  const campo = (label, chave, ph) => el('div', { className: 'field' }, el('label', {}, label),
+    el('input', { type: 'text', value: w[chave] || '', placeholder: ph, autocomplete: 'off', 'aria-label': label,
+      oninput: (e) => { w[chave] = e.target.value; atualizarEstimativa(); } }));
+  const nomeInp = el('input', { type: 'text', value: w.nome || '', maxLength: 48, placeholder: 'minha_rede', autocomplete: 'off', 'aria-label': 'Nome da wordlist',
+    oninput: (e) => { w.nome = e.target.value; } });
+  const numInp = (chave) => el('input', { type: 'number', min: 1, max: 32, value: w[chave], 'aria-label': chave === 'min' ? 'Comprimento mínimo' : 'Comprimento máximo',
+    oninput: (e) => { w[chave] = Number(e.target.value) || 1; atualizarEstimativa(); } });
+
+  atualizarEstimativa();
+  panel.append(fieldset('Nova wordlist',
+    el('div', { className: 'field' }, el('label', {}, 'Nome da wordlist:'), nomeInp),
+    campo('Números:', 'numeros', '0,1,2,3,4,5,6'),
+    campo('Letras:', 'letras', 'a,A,b,B'),
+    campo('Especiais:', 'especiais', '@,!'),
+    el('div', { className: 'row' },
+      el('div', { className: 'field' }, el('label', {}, 'Comprimento mín.:'), numInp('min')),
+      el('div', { className: 'field' }, el('label', {}, 'máx.:'), numInp('max'))),
+    estimativa,
+    el('div', { className: 'buttons' }, button(w.gerando ? 'Gerando…' : 'Gerar wordlist', gerarWordlist, { ico: 'play', cls: 'primary', disabled: w.gerando }))));
+
+  const c = wlCache();
+  if (c.listas === null) carregarWordlists();
+  const listas = c.listas;
+  const linhas = (listas || []).map((wl) => el('tr', {},
+    el('td', { className: 'name' }, wl.nome),
+    el('td', { className: 'fit' }, tamArquivo(wl.bytes)),
+    el('td', { className: 'fit' }, /^rockyou\.txt$/i.test(wl.nome)
+      ? el('small', { className: 'muted' }, 'base')
+      : button('Apagar', () => apagarWordlist(wl.nome), { ico: 'trash', cls: 'small' }))));
+  panel.append(fieldset('Wordlists no servidor',
+    listas === null ? el('p', { className: 'muted' }, 'Carregando…')
+      : listas.length ? el('table', { className: 'detailed list' }, el('tbody', {}, linhas))
+        : el('p', { className: 'empty' }, 'Nenhuma ainda.')));
+}
+
+async function gerarWordlist() {
+  const w = wordlistState();
+  if (!w.nome.trim()) return message('Gerador de wordlist', 'Dê um nome para a wordlist.', 'error');
+  w.gerando = true;
+  renderWordlist();
+  try {
+    const resp = await fetch('/crack/wordlist/gerar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nome: w.nome, numeros: w.numeros, letras: w.letras, especiais: w.especiais, min: w.min, max: w.max }),
+    });
+    const j = await resp.json();
+    if (!resp.ok || j.erro) balloon(j.erro || `Erro HTTP ${resp.status}`, 'error', 9000);
+    else { balloon(`Wordlist "${j.nome}" gerada: ${fmt(j.linhas)} senhas (${tamArquivo(j.bytes)}).`); w.nome = ''; }
+  } catch (err) { balloon(err?.message || 'Falha ao gerar.', 'error', 9000); }
+  w.gerando = false;
+  wlCache().listas = null;
+  await carregarWordlists();  // já re-renderiza a ferramenta
+}
+
+async function apagarWordlist(nome) {
+  if (!await ask('Wordlists', `Apagar a wordlist "${nome}"?`, 'Apagar', 'kill')) return;
+  try {
+    await fetch('/crack/wordlist/apagar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nome }) });
+  } catch { /* ignora erro de rede */ }
+  wlCache().listas = null;
+  await carregarWordlists();  // já re-renderiza a ferramenta
 }
 
 function desenharCaptura(box, c) {
@@ -899,9 +1102,10 @@ function desenharCaptura(box, c) {
         ...(r.pcap ? [button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(c.alvo.ssid)}.pcap`, r.pcap), { ico: 'disk' })] : [])),
     );
     if (window.__ESPZ_PC__ === true) {
-      filhos.push(desenharHashcat(r.hc22000 || ''));
+      filhos.push(el('div', { className: 'buttons' },
+        button('Quebrar no Crack (hashcat)', () => abrirCrackComCaptura(c), { ico: 'key', cls: 'primary' })));
     } else {
-      filhos.push(note('info', 'No PC, quebre com:  hashcat -m 22000 arquivo.hc22000 rockyou.txt   (RTX 3060: a rockyou inteira em ~30 s). Só na sua rede.'));
+      filhos.push(note('info', 'Guardado na aba Capturas. Para quebrar, abra o app pelo servidor do PC (ferramenta Crack) ou rode  hashcat -m 22000 arquivo.hc22000 rockyou.txt. Só na sua rede.'));
     }
   } else if (r) {
     filhos.push(
@@ -1033,22 +1237,11 @@ const mapaPinos = () => el('table', { className: 'detailed pinos' },
 // ---------- Capturas (os .hc22000 guardados, por nome da rede) ----------
 const tipoCurto = (t) => t === 'handshake' ? 'handshake' : t === 'pmkid+handshake' ? 'PMKID+handshake' : 'PMKID';
 
-// Carrega uma captura salva na ferramenta ESPZcrack para quebrar (no PC) ou exportar, e vai para a aba.
-function abrirNoCrack(e) {
-  const f = crackState();
-  limparTimersCaptura();
-  limparTimerHc();
-  f.hc = null;
-  const resultado = { capturou: true, tipo: e.tipo, hc22000: e.hc22000, pcap: e.pcap || '', rede: e.ssid,
-    segundos: e.segundos, pacotes: e.pacotes, doAlvo: e.doAlvo, eapol: e.eapol };
-  f.captura = {
-    alvo: { ssid: e.ssid || '(oculta)', bssid: e.bssid || '', canal: e.canal ?? '?', oculta: !e.ssid },
-    rodando: false, emMonitor: true, segundos: e.segundos ?? 0, segMax: 60,
-    pacotes: e.pacotes ?? 0, doAlvo: e.doAlvo ?? 0, eapol: e.eapol ?? 0, resultado, recuperada: true,
-  };
-  salvarCapturaLocal(f.captura);
-  Ferramentas.abrir('espzcrack');
-  go('ferramentas');
+// Abre a ferramenta Crack (hashcat) já com a captura guardada escolhida, pelo id (nome da rede).
+function abrirNoCrack(id) {
+  const ht = crackToolState();
+  ht.capId = id;
+  Ferramentas.abrir('hashcat');
 }
 
 function drawCapturas(panel) {
@@ -1070,7 +1263,7 @@ function drawCapturas(panel) {
     const acoes = [
       button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(nome)}.hc22000`, e.hc22000), { ico: 'disk' }),
       e.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(nome)}.pcap`, e.pcap), { ico: 'disk' }) : null,
-      window.__ESPZ_PC__ === true ? button('Quebrar', () => abrirNoCrack(e), { ico: 'play', cls: 'primary' }) : null,
+      window.__ESPZ_PC__ === true ? button('Quebrar', () => abrirNoCrack(id), { ico: 'key', cls: 'primary' }) : null,
       button('Apagar', async () => {
         if (await ask('Capturas', `Apagar a captura de "${nome}"?`, 'Apagar', 'kill')) { apagarCapturaSalva(id); drawPanel(); }
       }, { ico: 'trash' }),

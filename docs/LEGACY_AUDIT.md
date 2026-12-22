@@ -48,3 +48,23 @@ Nada a consolidar. Uma duplicação foi classificada como `manter`:
   intencional da serial (o adaptador BLE do PC falha sem deixar rastro); não vai para os apps.
 - [ ] `firmware/src/sessao.cpp:iniciarSessoes`: remove o PIN sorteado da 0.1.x (`pinDono`). Ação: **manter**. É
   a migração de quem atualiza da 0.1.x.
+
+---
+
+# Auditoria 2026-12-22 — separação Captura/Crack/Gerador de wordlist
+
+Escopo: a mudança que separou o ESPZcrack em 3 ferramentas (Captura de handshake, Crack, Gerador de wordlist),
+adicionou a geração de wordlist no servidor, a barra de sinal na varredura e **removeu a página `/crack`**.
+Linha de base: Android `testDebugUnitTest` verde; `web/`/`servidor/` sem suíte automatizada (maior cautela).
+
+**Resultado: nada a remover — a refatoração não deixou código morto.**
+- Órfãos: nenhum. Toda função nova/alterada de `web/app.js` e do servidor tem uso (`grep -c "\bfn\b"` ≥ 2).
+- Página `/crack` (`_pagina_crack`) e rota GET `/crack` removidas por inteiro; 0 referências sobraram. `import html`
+  segue vivo (página `/logs`). O corpo antigo de `abrirNoCrack(e)` foi apagado, não deixado para trás.
+- 0 `TODO/FIXME/XXX`, 0 `console.log`/`debug` em `web/`, nenhum `print` de debug novo no servidor.
+- Duplicação estimativa/tokens JS×Python: `manter` (preview no cliente × validação no servidor), com comentário de
+  referência cruzada nos dois lados; teto do preview = `WL_TETO_LINHAS` (JS), com nota para casar com `WL_CAP_LINHAS`.
+- Sem novas dependências; `itertools` (novo import) em uso.
+
+Nada a executar. Uma varredura legada do repositório inteiro (fora do escopo desta feature) pode ser feita noutro
+momento, se desejado.

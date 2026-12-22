@@ -155,6 +155,15 @@ progress { width: 100%; }
 .seg-aberta { background: #fde0dc; border-color: #d9502e; }
 .note code { background: #fff; border: 1px solid #c9c9b6; padding: 0 4px; font-weight: bold; overflow-wrap: anywhere; }
 
+/* Barra de intensidade do sinal na lista de redes (estilo carregamento) */
+.sinal-cel { min-width: 92px; }
+.sinal { position: relative; height: 16px; background: #fff; border: 1px solid #a9a9a9; box-shadow: inset 1px 1px #808080; }
+.sinal-barra { height: 100%; }
+.sinal-forte { background: #6aa84f; }
+.sinal-media { background: #d4a017; }
+.sinal-fraca { background: #d9502e; }
+.sinal-txt { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 16px; color: #000; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
+
 /* ESPZcrack: progresso, passos e saída hc22000/hashcat */
 .crack-prog { margin: 8px 0; }
 .crack-fase { margin: 4px 0 0; font-size: 12px; }

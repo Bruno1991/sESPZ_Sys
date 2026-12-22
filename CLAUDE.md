@@ -3,7 +3,8 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ESPZ: ESP32 DevKit V1 sem display, uma **suíte de ferramentas que rodam nativas no ESP32** (hoje Rede Wi-Fi:
-ESPZcrack, captura de handshake/PMKID da própria rede para estudo; Pinos/GPIO). O app (a mesma página `web/`
+Captura de handshake/PMKID da própria rede para estudo; Pinos/GPIO) mais ferramentas de PC no hub (Gerador de
+wordlist e Crack/hashcat, só pelo servidor). O app (a mesma página `web/`
 no navegador por WebSocket, ou no Android por Bluetooth) é **só o display e o armazenamento**: desenha o que o ESP
 manda, reenvia os toques como `chamar` e guarda os dados (wordlists, `.hc22000`). O **catálogo** das ferramentas é do
 firmware (`sistema.catalogo`). Textos, comentários, serial e commits em português do Brasil. Uso: `README.md`;
@@ -59,8 +60,13 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.
   - `app.js` escolhe o transporte: `window.EspzNativo` existe → ponte nativa do app; senão, WebSocket em `location.host`.
-  - `ferramentas.js` monta o menu a partir do catálogo que o firmware manda (`sistema.catalogo`) e tem a UI e o
-    fluxo de cada ferramenta (ESPZcrack: varredura, escolha do alvo, captura, progresso/resultado e `.hc22000`).
+  - `ferramentas.js` monta o menu a partir do catálogo que o firmware manda (`sistema.catalogo`) e dá a UI de cada
+    ferramenta. As da Wi-Fi/GPIO rodam no ESP; **Crack (hashcat)** e **Gerador de wordlist** são do PC — o app as
+    acrescenta ao menu (categoria "Ferramentas do PC") só quando `window.__ESPZ_PC__` (servidas pelo servidor), e
+    falam com as rotas `/crack/*` do servidor, não com um módulo do firmware. Estilo aircrack: **Captura de
+    handshake** (varredura + captura + `.hc22000`/`.pcap`), **Gerador de wordlist** (combina caracteres num arquivo em
+    `servidor/wordlists/`) e **Crack** (escolhe captura + wordlist e roda o hashcat) são ferramentas separadas. A
+    varredura mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma

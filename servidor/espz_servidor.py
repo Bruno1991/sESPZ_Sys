@@ -9,8 +9,9 @@ navegador. O transporte serial do firmware (CANAL_SERIAL) fala o protocolo intei
 Guarda todo o tráfego e os erros de JavaScript da página num banco SQLite (espz_log.sqlite) para caçar bugs no app.
 Veja os logs em http://127.0.0.1:8765/logs.
 
-Também tem uma ferramenta para testar os .hc22000 do ESPZcrack com hashcat (rockyou.txt + best64.rule) em
-http://127.0.0.1:8765/crack — só na própria rede, é estudo autorizado.
+Dá suporte às ferramentas de PC do hub (só aparecem no servidor): o Gerador de wordlist (gera combinações de um
+conjunto de caracteres e guarda em servidor/wordlists/) e o Crack (hashcat sobre um .hc22000 com a wordlist escolhida).
+Só na própria rede, é estudo autorizado.
 
 Só stdlib + pyserial (já no .venv do projeto). Uso:
     .venv/Scripts/python servidor/espz_servidor.py [--porta-com COM3] [--host 127.0.0.1] [--http 8765] [--baud 115200]
@@ -23,6 +24,7 @@ import base64
 import glob
 import hashlib
 import html
+import itertools
 import json
 import os
 import re
@@ -47,7 +49,10 @@ except ImportError:
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.normpath(os.path.join(RAIZ, "..", "web"))
 BANCO = os.path.join(RAIZ, "espz_log.sqlite")
-ROCKYOU = os.path.join(RAIZ, "wordlists", "rockyou.txt")
+WORDLISTS = os.path.join(RAIZ, "wordlists")
+ROCKYOU = os.path.join(WORDLISTS, "rockyou.txt")
+WL_CAP_LINHAS = 10_000_000       # teto de segurança do gerador: nº de senhas
+WL_CAP_BYTES = 256 * 1024 * 1024  # e tamanho do arquivo gerado
 GUID_WS = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
 MAX_BODY = 262144
 MAX_SERIAL_BUF = 65536
@@ -336,6 +341,112 @@ def ws_ler_frame(rfile):
     return opcode, carga
 
 
+# ---------------------------------------------------------------- wordlists: gerar e listar
+def nome_wordlist_seguro(nome):
+    """Devolve um nome de arquivo seguro (só em WORDLISTS) terminado em .txt, ou None. Não deixa sobrescrever rockyou."""
+    base = os.path.basename(str(nome or "").strip())
+    base = re.sub(r"[^\w.\- ]+", "", base).strip().replace(" ", "_")
+    if not base:
+        return None
+    if not base.lower().endswith(".txt"):
+        base += ".txt"
+    if base.lower() == "rockyou.txt":
+        return None
+    return base
+
+
+def listar_wordlists():
+    """[{nome, bytes}] dos .txt em servidor/wordlists/, a rockyou primeiro e as demais por nome."""
+    try:
+        nomes = [n for n in os.listdir(WORDLISTS) if n.lower().endswith(".txt")]
+    except OSError:
+        nomes = []
+    nomes.sort(key=lambda n: (n.lower() != "rockyou.txt", n.lower()))
+    saida = []
+    for n in nomes:
+        try:
+            saida.append({"nome": n, "bytes": os.path.getsize(os.path.join(WORDLISTS, n))})
+        except OSError:
+            pass
+    return saida
+
+
+def tokens_de(*campos):
+    """Junta os tokens dos campos (strings separadas por vírgula), sem repetir e preservando a ordem."""
+    vistos = []
+    for campo in campos:
+        for t in str(campo or "").split(","):
+            t = t.strip()
+            if t and t not in vistos:
+                vistos.append(t)
+    return vistos
+
+
+def estimar_wordlist(tokens, mn, mx):
+    """(linhas, bytes) exatos que o gerador produziria para estes tokens e comprimentos (cálculo, sem gerar).
+    O cliente (web/app.js: atualizarEstimativa) espelha esta conta só para o preview; a validação de verdade é aqui."""
+    linhas = 0
+    custo = 0
+    k = len(tokens)
+    somaTok = sum(len(t) for t in tokens)
+    for L in range(mn, mx + 1):
+        comb = k ** L                      # nº de combinações de comprimento L
+        linhas += comb
+        # cada combinação tem L tokens + '\n'. Soma dos comprimentos = comb * L/k * somaTok (cada token aparece igual).
+        custo += comb * L * (somaTok / k) + comb  # +1 byte do \n por linha
+    return linhas, int(custo)
+
+
+def gerar_wordlist(nome, tokens, mn, mx):
+    """Gera todas as combinações (produto cartesiano, comprimentos mn..mx) dos tokens e grava em WORDLISTS/<nome>.
+    Erros viram ValueError (400) ou MemoryError-like via RuntimeError (teto). Devolve {nome, linhas, bytes}."""
+    alvo = nome_wordlist_seguro(nome)
+    if not alvo:
+        raise ValueError("nome inválido (ou tentou sobrescrever a rockyou.txt)")
+    if not tokens:
+        raise ValueError("informe ao menos um caractere/token (números, letras ou especiais)")
+    mn = int(mn)
+    mx = int(mx)
+    if mn < 1 or mx < mn or mx > 32:
+        raise ValueError("comprimento inválido (use 1 ≤ mínimo ≤ máximo ≤ 32)")
+    linhas, custo = estimar_wordlist(tokens, mn, mx)
+    if linhas > WL_CAP_LINHAS or custo > WL_CAP_BYTES:
+        raise RuntimeError(
+            f"a combinação daria {linhas:,} senhas (~{custo // (1024 * 1024)} MB), acima do teto "
+            f"({WL_CAP_LINHAS:,} senhas / {WL_CAP_BYTES // (1024 * 1024)} MB). Reduza os caracteres ou o comprimento."
+            .replace(",", "."))
+    os.makedirs(WORDLISTS, exist_ok=True)
+    tmp = os.path.join(WORDLISTS, alvo + ".parcial")
+    escritas = 0
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            for L in range(mn, mx + 1):
+                for combo in itertools.product(tokens, repeat=L):
+                    f.write("".join(combo))
+                    f.write("\n")
+                    escritas += 1
+        os.replace(tmp, os.path.join(WORDLISTS, alvo))
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    return {"nome": alvo, "linhas": escritas, "bytes": os.path.getsize(os.path.join(WORDLISTS, alvo))}
+
+
+def apagar_wordlist(nome):
+    """Apaga uma wordlist gerada (nunca a rockyou). True se apagou."""
+    alvo = nome_wordlist_seguro(nome)
+    if not alvo:
+        return False
+    caminho = os.path.join(WORDLISTS, alvo)
+    if os.path.isfile(caminho):
+        os.remove(caminho)
+        return True
+    return False
+
+
 # ---------------------------------------------------------------- hashcat: testar os .hc22000
 def achar_hashcat():
     """hashcat.exe: PATH, C:\\dev\\hashcat*, ou variável HASHCAT."""
@@ -403,7 +514,8 @@ class Hashcat:
         if self.rule and not os.path.isfile(self.rule): f.append("best64.rule")
         return f
 
-    def rodar(self, hc_texto):
+    def rodar(self, hc_texto, wordlist=None, usar_regra=True):
+        wordlist = wordlist or self.rockyou
         with self._op_lock:
             with self.lock:
                 rodando = bool(self.job and self.job["estado"] == "rodando")
@@ -416,10 +528,10 @@ class Hashcat:
                 f.write(hc_texto.strip() + "\n")
             self._seq += 1
             jid = f"{int(time.time() * 1000)}-{self._seq}"
-            cmd = [self.exe, "-m", "22000", hcfile, self.rockyou, "--potfile-disable",
+            cmd = [self.exe, "-m", "22000", hcfile, wordlist, "--potfile-disable",
                    "--session", f"espz_{jid}",
                    "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
-            if self.rule and os.path.isfile(self.rule):
+            if usar_regra and self.rule and os.path.isfile(self.rule):
                 cmd[4:4] = ["-r", self.rule]  # insere a regra logo após a wordlist
             job = {"id": jid, "estado": "rodando", "saida": [],
                    "achou": [], "dir": d, "out": out, "ini": time.time(), "proc": None}
@@ -628,18 +740,21 @@ class Handler(BaseHTTPRequestHandler):
                      for r in self.log.recentes(500)]
             return self._enviar(json.dumps(dados, ensure_ascii=False).encode("utf-8"),
                                 "application/json; charset=utf-8")
-        if caminho == "/crack":
-            return self._enviar(self._pagina_crack(), "text/html; charset=utf-8")
         if caminho == "/crack/status":
             jid = urllib.parse.parse_qs(partes.query).get("id", [""])[0]
             return self._json(self.hc.status(jid))
+        if caminho == "/crack/wordlists":
+            return self._json({"wordlists": listar_wordlists(),
+                               "rockyou": os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt",
+                               "temRegra": bool(self.hc.rule and os.path.isfile(self.hc.rule))})
         return self._arquivo(caminho)
 
     def do_POST(self):
         if not self._origem_permitida(validar_referer=True):
             return self.send_error(403)
         caminho = urllib.parse.urlsplit(self.path).path
-        if caminho not in ("/log", "/crack/run", "/crack/parar"):
+        if caminho not in ("/log", "/crack/run", "/crack/parar",
+                           "/crack/wordlist/gerar", "/crack/wordlist/apagar"):
             return self.send_error(404)
         corpo = self._ler_corpo()
         if corpo is None:
@@ -652,17 +767,53 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self._enviar(b"ok", "text/plain")
-        if caminho == "/crack/run":
-            if not self.hc.disponivel():
-                return self._json({"erro": "hashcat/rockyou faltando: " + ", ".join(self.hc.faltando())}, 503)
+        if caminho == "/crack/wordlist/gerar":
             try:
                 j = json.loads(corpo) if corpo else {}
-                hc = j.get("hc", "") if isinstance(j, dict) else ""
             except Exception:
-                hc = ""
+                j = {}
+            if not isinstance(j, dict):
+                j = {}
+            tokens = tokens_de(j.get("numeros", ""), j.get("letras", ""), j.get("especiais", ""), j.get("tokens", ""))
+            try:
+                r = gerar_wordlist(j.get("nome", ""), tokens, j.get("min", 8), j.get("max", 8))
+            except ValueError as e:
+                return self._json({"erro": str(e)}, 400)
+            except RuntimeError as e:
+                return self._json({"erro": str(e)}, 413)
+            except OSError as e:
+                return self._json({"erro": "erro ao gravar a wordlist: " + str(e)}, 500)
+            return self._json(r)
+        if caminho == "/crack/wordlist/apagar":
+            try:
+                j = json.loads(corpo) if corpo else {}
+            except Exception:
+                j = {}
+            nome = j.get("nome", "") if isinstance(j, dict) else ""
+            return self._json({"ok": apagar_wordlist(nome)})
+        if caminho == "/crack/run":
+            if not (self.hc.exe and os.path.isfile(self.hc.exe)):
+                return self._json({"erro": "hashcat.exe faltando — veja servidor/README.md"}, 503)
+            try:
+                j = json.loads(corpo) if corpo else {}
+            except Exception:
+                j = {}
+            if not isinstance(j, dict):
+                j = {}
+            hc = j.get("hc", "")
             if "WPA*" not in hc:
                 return self._json({"erro": "cole as linhas WPA*01/WPA*02 do .hc22000"}, 400)
-            return self._json({"id": self.hc.rodar(hc)})
+            wl = None
+            if j.get("wordlist"):
+                base = os.path.basename(str(j["wordlist"]))
+                caminho_wl = os.path.join(WORDLISTS, base)
+                if not os.path.isfile(caminho_wl):
+                    return self._json({"erro": f"wordlist '{base}' não existe em servidor/wordlists/"}, 400)
+                wl = caminho_wl
+            elif not os.path.isfile(self.hc.rockyou or ""):
+                return self._json({"erro": "sem wordlist: gere uma no Gerador ou coloque a rockyou.txt"}, 503)
+            regra = j.get("regra", True) is not False
+            return self._json({"id": self.hc.rodar(hc, wl, regra)})
         self.hc.parar()
         return self._json({"ok": True})
 
@@ -740,101 +891,6 @@ class Handler(BaseHTTPRequestHandler):
             )
         partes.append("</table>")
         return "".join(partes).encode("utf-8")
-
-    def _pagina_crack(self):
-        faltando_txt = ", ".join(html.escape(str(x), quote=True) for x in self.hc.faltando())
-        aviso = ("" if self.hc.disponivel()
-                 else f"<p class=erro>Falta: {faltando_txt} — veja servidor/README.md.</p>")
-        rock = html.escape(os.path.basename(self.hc.rockyou) if self.hc.rockyou else "rockyou.txt", quote=True)
-        pag = r"""<!doctype html><html lang=pt-br><meta charset=utf-8>
-<title>ESPZ — testar .hc22000</title>
-<style>
- body{font:14px system-ui;background:#0f1115;color:#dde;margin:0;padding:16px;max-width:900px}
- h1{font-size:18px}a{color:#8cf}code{color:#9cf}
- textarea{width:100%;height:110px;background:#000;color:#8f8;border:1px solid #333;font:12px monospace;padding:8px;box-sizing:border-box}
- button{font:14px system-ui;padding:8px 16px;margin:8px 8px 8px 0;cursor:pointer}
- pre{background:#000;color:#bbb;padding:10px;border:1px solid #333;overflow:auto;white-space:pre-wrap;font:12px monospace;max-height:320px}
- .ok{color:#6f6;font-weight:bold;font-size:16px}.erro{color:#f77}.muted{color:#999}
- .senha{background:#102a10;border:1px solid #4a4;padding:10px;margin:4px 0;font:18px monospace;color:#9f9}
-</style>
-<h1>Testar .hc22000 — hashcat <span class=muted>(__ROCK__ + best64.rule)</span></h1>
-<p class=muted><a href="/">app</a> · <a href="/logs">logs</a> · só na SUA rede (estudo autorizado)</p>
-__AVISO__
-<p>Cole as linhas <code>WPA*01*…</code> / <code>WPA*02*…</code> do .hc22000 do ESPZcrack:</p>
-<textarea id=hc placeholder="WPA*02*..."></textarea>
-<div><button id=go>Testar senha</button><button id=stop disabled>Parar</button><span id=est class=muted></span></div>
-<progress id=prog max=100 style="width:100%;height:18px;margin:6px 0;display:none"></progress>
-<div id=res></div>
-<pre id=out class=muted>—</pre>
-<script>
-const $=id=>document.getElementById(id); let jid=null, timer=null;
-function msg(pai, cls, texto){
-  const el=document.createElement('p');
-  if(cls) el.className=cls;
-  el.textContent=texto;
-  pai.appendChild(el);
-}
-function aplicarStatus(j){
-  if(!j || j.estado==='desconhecido') return;
-  jid=j.id||jid;
-  const partes=[j.estado];
-  if(typeof j.progresso==='number') partes.push(j.progresso.toFixed(1)+'%');
-  if(j.velocidade) partes.push(j.velocidade);
-  if(j.restante && j.estado==='rodando') partes.push('restante: '+j.restante);
-  partes.push((j.segundos||0)+'s');
-  $('est').textContent=partes.join(' · ');
-  const p=$('prog');
-  if(j.estado==='rodando' || j.estado==='achou'){
-    p.style.display='block';
-    if(typeof j.progresso==='number'){ p.value=Math.min(100,Math.max(0,j.progresso)); }
-    else { p.removeAttribute('value'); }
-  } else { p.style.display='none'; }
-  if(j.saida && j.saida.length) $('out').textContent=j.saida.join('\n');
-  if(j.estado==='rodando'){
-    $('go').disabled=true; $('stop').disabled=false;
-    if(!timer) timer=setInterval(poll,2000);
-  } else if(['achou','nao','erro','parado'].includes(j.estado)){
-    clearInterval(timer); timer=null; $('go').disabled=false; $('stop').disabled=true;
-    const res=$('res'); res.replaceChildren();
-    if(j.estado==='achou'){
-      msg(res,'ok','Senha encontrada:');
-      (j.achou||[]).forEach(s=>{
-        const d=document.createElement('div');
-        d.className='senha'; d.textContent=s;
-        res.appendChild(d);
-      });
-    }
-    else if(j.estado==='nao') msg(res,'erro','Não achou na rockyou+best64.');
-    else if(j.estado==='parado') msg(res,'muted','Parado.');
-  }
-}
-async function run(){
-  const hc=$('hc').value.trim();
-  if(!hc){$('est').textContent='cole o hc22000';return;}
-  $('res').replaceChildren(); $('out').textContent='iniciando…';
-  const r=await fetch('/crack/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hc})});
-  const j=await r.json();
-  if(j.erro){
-    $('est').replaceChildren();
-    const sp=document.createElement('span');
-    sp.className='erro'; sp.textContent=j.erro;
-    $('est').appendChild(sp);
-    return;
-  }
-  jid=j.id; $('go').disabled=true; $('stop').disabled=false;
-  clearInterval(timer);
-  timer=setInterval(poll,2000); poll();
-}
-async function poll(){
-  const q=jid?('?id='+encodeURIComponent(jid)):'';
-  const j=await (await fetch('/crack/status'+q)).json();
-  aplicarStatus(j);
-}
-$('go').onclick=run;
-$('stop').onclick=async()=>{await fetch('/crack/parar',{method:'POST'});};
-poll();
-</script></html>"""
-        return pag.replace("__ROCK__", rock).replace("__AVISO__", aviso).encode("utf-8")
 
 
 # ---------------------------------------------------------------- instância única
@@ -958,7 +1014,7 @@ def main():
         ser.open()
     except Exception as e:
         ser = None
-        print(f"aviso: não abri {args.porta_com} ({e}). Sigo só com /crack e /logs (sem o ESP).")
+        print(f"aviso: não abri {args.porta_com} ({e}). Sigo só com o hub/logs (sem o ESP).")
 
     log = Log(BANCO)
     ponte = Ponte(ser, log)
@@ -980,7 +1036,7 @@ def main():
     url = f"http://{host_url}:{args.http}"
     serial_txt = f"serial {args.porta_com}" if ser else "SEM serial"
     hc_txt = "hashcat ok" if hc.disponivel() else ("falta " + ", ".join(hc.faltando()))
-    print(f"ESPZ no PC: {url}  ({serial_txt}, log em {url}/logs, teste de senha em {url}/crack — {hc_txt})")
+    print(f"ESPZ no PC: {url}  ({serial_txt}, log em {url}/logs, crack/wordlist no hub — {hc_txt})")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
