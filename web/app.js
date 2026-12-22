@@ -482,6 +482,57 @@ function apagarCapturaSalva(id) {
   delete col[id];
   try { localStorage.setItem(CAPTURAS_LS, JSON.stringify(col)); } catch { /* ignora */ }
 }
+// Importa linhas de um .hc22000 para a coleção. O ESSID vem em hex no 6º campo (índice 5) e o BSSID no 4º (índice 3)
+// do formato WPA*01*.../WPA*02*...; o nome da rede vira o id (uma entrada por rede, juntando PMKID + handshake).
+function hexParaTexto(h) {
+  try { return decodeURIComponent((h || '').replace(/(..)/g, '%$1')); } catch { return ''; }
+}
+function tipoDasLinhas(hc) {
+  const tem01 = hc.includes('WPA*01'), tem02 = hc.includes('WPA*02');
+  return tem01 && tem02 ? 'pmkid+handshake' : tem02 ? 'handshake' : 'pmkid';
+}
+function importarCapturasHc(texto) {
+  const linhas = texto.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.startsWith('WPA*'));
+  const col = lerCapturas();
+  let n = 0;
+  for (const linha of linhas) {
+    const p = linha.split('*');
+    if (p[1] !== '01' && p[1] !== '02') continue;
+    const bssid = (p[3] || '').match(/../g)?.join(':').toLowerCase() || '';
+    const ssid = hexParaTexto(p[5]);
+    const id = ssid || bssid || '(rede)';
+    const ex = col[id];
+    if (ex) {
+      const atuais = (ex.hc22000 || '').split('\n').filter(Boolean);
+      if (!atuais.includes(linha)) atuais.push(linha);
+      ex.hc22000 = atuais.join('\n');
+      ex.tipo = tipoDasLinhas(ex.hc22000);
+      ex.importado = true;
+    } else {
+      col[id] = {
+        ssid, bssid, canal: null, tipo: tipoDasLinhas(linha), hc22000: linha, pcap: '',
+        quando: Date.now(), segundos: 0, pacotes: 0, doAlvo: 0, eapol: 0, importado: true,
+      };
+    }
+    n++;
+  }
+  try { localStorage.setItem(CAPTURAS_LS, JSON.stringify(col)); } catch { /* storage cheio */ }
+  return n;
+}
+async function escolherEImportarHc() {
+  const inp = el('input', { type: 'file', accept: '.hc22000,.hc,.txt,text/plain', multiple: true });
+  inp.onchange = async () => {
+    const files = [...(inp.files || [])];
+    if (!files.length) return;
+    let total = 0;
+    for (const f of files) {
+      try { total += importarCapturasHc(await f.text()); } catch { /* arquivo ilegível */ }
+    }
+    drawPanel();
+    balloon(total ? `${total} linha(s) .hc22000 importada(s) de ${files.length} arquivo(s).` : 'Nenhuma linha WPA*01/WPA*02 nos arquivos.');
+  };
+  inp.click();
+}
 
 function criarCrackState() {
   const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true, clone: false };
@@ -1002,10 +1053,12 @@ function abrirNoCrack(e) {
 
 function drawCapturas(panel) {
   panel.append(note('info', 'Os .hc22000 capturados ficam guardados aqui no aparelho (navegador), com o nome da rede como identificador — uma entrada por rede, a recaptura substitui. Só da sua rede: é estudo.'));
+  panel.append(el('div', { className: 'buttons' },
+    button('Importar .hc22000', () => escolherEImportarHc(), { ico: 'disk' })));
   const col = lerCapturas();
   const ids = Object.keys(col).sort((a, b) => (col[b].quando || 0) - (col[a].quando || 0));
   if (!ids.length) {
-    panel.append(el('p', { className: 'empty' }, 'Nenhuma captura ainda. Capture um handshake na aba Ferramentas → ESPZcrack.'));
+    panel.append(el('p', { className: 'empty' }, 'Nenhuma captura ainda. Capture um handshake na aba Ferramentas → ESPZcrack, ou importe um arquivo .hc22000.'));
     return;
   }
   for (const id of ids) {
