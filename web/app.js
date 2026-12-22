@@ -651,7 +651,7 @@ function pollHashcat(jid) {
       if (terminou) {
         limparTimerHc();
         renderHashcatTool();  // render cheio reabilita o formulário
-        if (f.hc.estado === 'achou') salvarChaveDoCrack();  // guarda a senha no Key DB (automático)
+        if ((f.hc.achou || []).length) salvarChaveDoCrack();  // achou senha -> guarda no Key DB (mesmo se estado 'parado')
       } else {
         atualizarProgressoHashcat();  // enquanto roda, troca só a caixa de progresso
       }
@@ -902,12 +902,12 @@ function progressoHashcat() {
     filhos.push(
       el('div', { className: 'crack-prog' }, barra, el('p', { className: 'muted crack-fase' }, partes.join(' · '))),
       el('div', { className: 'buttons' }, button('Parar hashcat', pararHashcat, { ico: 'stop' })));
-  } else if (hc.estado === 'achou') {
+  } else if ((hc.achou || []).length) {  // achou a senha vale como sucesso mesmo se o estado veio 'parado'
     filhos.push(
       el('div', { className: 'crack-prog' }, el('progress', { max: 100, value: 100 })),
       note('ok', 'Senha encontrada pelo hashcat:'),
       el('pre', { className: 'hc' }, (hc.achou || []).join('\n')));
-    if (hc.salvo) filhos.push(note('info', 'Guardada no Key DB.'));
+    filhos.push(note('info', hc.salvo ? 'Guardada no Key DB.' : 'Guardando no Key DB…'));
   } else if (hc.estado === 'nao') {
     filhos.push(note('info', 'Senha não encontrada com esta wordlist.'));
   } else if (hc.estado === 'parado') {

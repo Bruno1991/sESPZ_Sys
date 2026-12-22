@@ -117,6 +117,12 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   pedida pelo usuário — um banco próprio das senhas recuperadas, separado do log e fora do git. A quebra pesada
   (hashcat) é no PC/A23; a wordlist (dado) fica no telefone. Só na própria rede — é estudo autorizado; código do zero
   (MIT), sem Marauder.
+- **hashcat precisa de `stdin=DEVNULL` (descoberto em 22/12):** o `Hashcat._exec` roda o hashcat com
+  `stdin=subprocess.DEVNULL`. Sem isso, com wordlist/keyspace pequeno o hashcat chega ao "final keyspace", abre o
+  prompt interativo (`[s]tatus [p]ause … =>`) e **fica esperando uma tecla** — nunca encerra, o job trava em
+  `rodando` e a senha achada (já no outfile) não chega ao app; ao Parar vira `parado` com a senha perdida. Além disso,
+  no servidor **achar a senha vence o `parado`** (o `_exec` marca `achou` quando o outfile tem conteúdo) e o cliente
+  trata `achou` não-vazio como sucesso (salva no Key DB e mostra a senha) mesmo se o estado veio `parado`.
 - **Captura Wi-Fi exige o BT desligado (descoberto na 0.4.0):** com Wi-Fi e Bluetooth ligados juntos o SDK do ESP32
   **obriga o modem sleep** (antena única) e o RX do modo monitor fica quase morto (~1 pacote/s) — não pega o handshake.
   Forçar `esp_wifi_set_ps(WIFI_PS_NONE)` com o BT ligado dá `abort()`/reset (panic). Por isso o ESPZcrack **desliga o

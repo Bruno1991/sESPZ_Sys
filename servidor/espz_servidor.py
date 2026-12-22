@@ -667,8 +667,12 @@ class Hashcat:
             with self.lock:
                 if job["estado"] == "parado":
                     return
-            proc = subprocess.Popen(cmd, cwd=os.path.dirname(self.exe) or None, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, bufsize=1, creationflags=flags)
+            # stdin=DEVNULL: sem isso o hashcat herda o stdin do servidor e, com wordlist/keyspace pequeno,
+            # trava no prompt interativo ("[s]tatus [p]ause ... =>") esperando uma tecla — nunca sai, o job
+            # fica preso em "rodando" e a senha achada não chega ao app. Com DEVNULL ele lê EOF e encerra sozinho.
+            proc = subprocess.Popen(cmd, cwd=os.path.dirname(self.exe) or None, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                    creationflags=flags)
             with self.lock:
                 cancelado = job["estado"] == "parado"
                 if not cancelado:
@@ -712,10 +716,10 @@ class Hashcat:
                 pass
             with self.lock:
                 job["achou"] = achou
-                if job["estado"] != "parado":
-                    if achou:
-                        job["estado"] = "achou"
-                    elif rc not in (0, 1):
+                if achou:
+                    job["estado"] = "achou"  # achar a senha vence até um "parado" por corrida com o Parar
+                elif job["estado"] != "parado":
+                    if rc not in (0, 1):
                         job["estado"] = "erro"
                     else:
                         job["estado"] = "nao"
