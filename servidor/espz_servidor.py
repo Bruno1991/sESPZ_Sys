@@ -760,8 +760,12 @@ class Handler(BaseHTTPRequestHandler):
 <h1>Testar .hc22000 — hashcat <span class=muted>(__ROCK__ + best64.rule)</span></h1>
 <p class=muted><a href="/">app</a> · <a href="/logs">logs</a> · só na SUA rede (estudo autorizado)</p>
 __AVISO__
-<p>Cole as linhas <code>WPA*01*…</code> / <code>WPA*02*…</code> do .hc22000 do ESPZcrack:</p>
+<p>Cole as linhas <code>WPA*01*…</code> / <code>WPA*02*…</code> do .hc22000 do ESPZcrack, ou importe arquivos:</p>
 <textarea id=hc placeholder="WPA*02*..."></textarea>
+<div>
+ <input type=file id=arq accept=".hc22000,.hc,.hccapx,.txt,text/plain" multiple hidden>
+ <button id=imp>Importar .hc22000…</button><span id=impmsg class=muted></span>
+</div>
 <div><button id=go>Testar senha</button><button id=stop disabled>Parar</button><span id=est class=muted></span></div>
 <progress id=prog max=100 style="width:100%;height:18px;margin:6px 0;display:none"></progress>
 <div id=res></div>
@@ -830,6 +834,24 @@ async function poll(){
   const j=await (await fetch('/crack/status'+q)).json();
   aplicarStatus(j);
 }
+function soLinhasWpa(txt){
+  return txt.split(/\r?\n/).map(s=>s.trim()).filter(s=>s.startsWith('WPA*'));
+}
+$('imp').onclick=()=>$('arq').click();
+$('arq').onchange=async e=>{
+  const files=[...e.target.files]; if(!files.length) return;
+  let novas=[];
+  for(const f of files){
+    try{ novas=novas.concat(soLinhasWpa(await f.text())); }
+    catch{ /* arquivo ilegível */ }
+  }
+  novas=[...new Set(novas)];
+  e.target.value='';
+  if(!novas.length){ $('impmsg').textContent='nenhuma linha WPA*01/WPA*02 nos arquivos'; return; }
+  const todas=[...new Set(soLinhasWpa($('hc').value).concat(novas))];
+  $('hc').value=todas.join('\n');
+  $('impmsg').textContent='importado: '+novas.length+' linha(s) de '+files.length+' arquivo(s) · '+todas.length+' no total';
+};
 $('go').onclick=run;
 $('stop').onclick=async()=>{await fetch('/crack/parar',{method:'POST'});};
 poll();
