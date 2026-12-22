@@ -31,6 +31,15 @@ const Ferramentas = (() => {
     drawPanel();
   };
 
+  // Ferramentas do app (sempre presentes; não vêm do catálogo do firmware). O Key DB guarda dados no aparelho
+  // (capturas) e, no PC, também as senhas quebradas — por isso aparece nos dois.
+  const categoriasApp = () => [{
+    nome: 'Dados', icone: 'notepad', ferramentas: [
+      { id: 'keydb', titulo: 'Key DB', icone: 'notepad',
+        descricao: 'Galeria das suas redes: o .hc22000 de cada captura e, no PC, a senha recuperada pelo Crack.' },
+    ],
+  }];
+
   // Ferramentas de PC (só no servidor do PC): não vêm do catálogo do firmware, o app as acrescenta ao menu.
   const categoriasPc = () => (window.__ESPZ_PC__ !== true ? [] : [{
     nome: 'Ferramentas do PC', icone: 'disk', ferramentas: [
@@ -38,8 +47,6 @@ const Ferramentas = (() => {
         descricao: 'Combina números, letras e caracteres que você escolher numa wordlist, para mirar o padrão da sua senha.' },
       { id: 'hashcat', titulo: 'Crack (hashcat)', icone: 'key',
         descricao: 'Quebra o .hc22000 de uma captura sua com a wordlist escolhida, no hashcat do PC. Só na sua rede.' },
-      { id: 'keydb', titulo: 'Key DB', icone: 'key',
-        descricao: 'Banco das senhas recuperadas (SSID/BSSID → senha), guardado no PC. O Crack grava sozinho; dá para adicionar, apagar e exportar.' },
     ],
   }]);
 
@@ -55,32 +62,28 @@ const Ferramentas = (() => {
   }
 
   function drawMenu(panel, f) {
-    if (catalogoErro) {
-      panel.append(note('error', catalogoErro, button('Tentar novamente', () => {
-        catalogoErro = null;
-        carregarCatalogo();
-        render();
-      }, { ico: 'update', cls: 'small' })));
-      return;
-    }
-    if (!catalogo) {
-      carregarCatalogo();
-      panel.append(el('p', { className: 'muted' }, 'Carregando as ferramentas do aparelho…'));
-      return;
-    }
-    let exibiu = false;
-    for (const cat of [...catalogo, ...categoriasPc()]) {
+    // Ferramentas do app (Key DB) e de PC não dependem do ESP: aparecem mesmo sem o catálogo carregado.
+    for (const cat of [...(catalogo || []), ...categoriasApp(), ...categoriasPc()]) {
       const itens = cat.ferramentas || [];
       if (!itens.length) continue;
-      exibiu = true;
       const grade = el('div', { className: 'ferr-grade' }, itens.map((ferr) =>
         el('button', { type: 'button', className: 'ferr-cartao', onclick: () => { f.tela = ferr.id; render(); } },
           icon(ferr.icone || cat.icone, true),
           el('div', {}, el('b', {}, ferr.titulo), el('span', { className: 'muted' }, ferr.descricao)))));
       panel.append(fieldset(cat.nome, grade));
     }
-    if (!exibiu) panel.append(el('p', { className: 'empty' }, 'Nenhuma ferramenta disponível no aparelho.'));
-    panel.append(note('info', 'As ferramentas rodam no ESP; o aplicativo só exibe a tela e guarda os dados. Use somente em aparelhos e redes seus.'));
+    // Estado do catálogo do ESP (só as ferramentas nativas dependem dele).
+    if (catalogoErro) {
+      panel.append(note('error', catalogoErro, button('Tentar novamente', () => {
+        catalogoErro = null;
+        carregarCatalogo();
+        render();
+      }, { ico: 'update', cls: 'small' })));
+    } else if (!catalogo) {
+      carregarCatalogo();
+      panel.append(el('p', { className: 'muted' }, 'Carregando as ferramentas do aparelho…'));
+    }
+    panel.append(note('info', 'As ferramentas de rede/pinos rodam no ESP; o app exibe a tela e guarda os dados. Use somente em aparelhos e redes seus.'));
   }
 
   return { draw, ativa, abrir };

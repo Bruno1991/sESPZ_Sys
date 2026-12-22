@@ -3,7 +3,7 @@
 // (Bluetooth/OTG, pela ponte EspzNativo). Moldura e componentes do tema XP (xp.css). Contrato: docs/protocolo.md.
 const $ = (id) => document.getElementById(id);
 const NATIVO = window.EspzNativo || null;
-const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['capturas', 'Capturas', 'disk'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
+const TABS = [['ferramentas', 'Ferramentas', 'tools'], ['aparelho', 'Aparelho', 'gear'], ['console', 'Console', 'terminal']];
 const state = { estado: null, tab: 'ferramentas', notes: [], log: [], entrou: false, redes: null, ferr: null, crack: null };
 
 // Pinos do ESP32 DevKit V1 no ESPZ sem display. Igual a docs/hardware.md: ao mudar um, mude o outro.
@@ -346,7 +346,7 @@ function drawFrame(force) {
   const group = (title, cls, ...children) => el('section', { className: 'group ' + cls }, el('h2', {}, title), el('div', {}, ...children));
   const tabLink = (id) => { const [, label, ico] = TABS.find(([t]) => t === id); return link(label, ico, () => go(id), state.tab === id); };
   const groups = [
-    group('Ferramentas', 'servers', tabLink('ferramentas'), tabLink('capturas')),
+    group('Ferramentas', 'servers', tabLink('ferramentas')),
     group('Aparelho', 'tasks', tabLink('aparelho'), tabLink('console')),
     group('Detalhes', 'details', el('dl', {},
       el('dt', {}, 'Conexão'), el('dd', {}, meioConexao()),
@@ -389,7 +389,7 @@ function drawPanel() {
   limparPiscar();
   const panel = $('panel');
   panel.replaceChildren();
-  ({ ferramentas: Ferramentas.draw, capturas: drawCapturas, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
+  ({ ferramentas: Ferramentas.draw, aparelho: drawAparelho, console: drawConsole })[state.tab](panel);
 }
 
 // ---------- salvar arquivo (download no navegador; Downloads/ESPZ pelo app Android) ----------
@@ -535,7 +535,7 @@ async function escolherEImportarHc() {
 }
 
 function criarCrackState() {
-  const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true, clone: false };
+  const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true, clone: false, vista: 'lista' };
   const sal = lerCapturaLocal();
   if (sal) {
     const r = sal.resultado;
@@ -784,7 +784,7 @@ conexao.ouvir('crack', 'resultado', (d) => {
   c.emMonitor = true;
   c.resultado = d;
   salvarCapturaLocal(c);  // guarda p/ sobreviver ao recarregar a página (o app é a camada de armazenamento)
-  guardarCaptura(c);      // entra na coleção da aba Capturas, com o nome da rede como id
+  guardarCaptura(c);      // entra na coleção do Key DB, com o nome da rede como id
   Ferramentas.abrir('espzcrack');
   balloon(d.capturou ? `${rotuloCaptura(d.tipo)} Exporte o hc22000 ou quebre no PC.` : `Nada capturado (${d.pacotes ?? 0} pacotes).`,
     d.capturou ? 'ok' : 'info', 9000);
@@ -802,40 +802,40 @@ function avisoTransporteCrack() {
 
 function drawCrack(panel) {
   const f = crackState();
-  panel.append(note('info', 'Capture só a SUA rede, para estudar a força da senha. O alvo vem da varredura e nenhum material de captura fica gravado no ESP.'));
+  panel.append(note('info', 'Capture só a SUA rede, para estudar a força da senha. Nenhum material de captura fica gravado no ESP.'));
   panel.append(avisoTransporteCrack());
   if (f.captura) return drawCapturaCrack(panel, f, f.captura);
 
-  const alvo = f.alvo;
-  const alvoConteudo = alvo
-    ? el('div', {}, el('p', {}, el('b', {}, alvo.oculta ? '(oculta)' : alvo.ssid), ` · ${alvo.seguranca} · canal ${alvo.canal}`),
-      el('p', { className: 'muted' }, alvo.bssid),
-      button('Escolher outra', varrerRedesCrack, { ico: 'update', cls: 'small', disabled: f.varrendo }))
-    : el('div', {}, el('p', { className: 'muted' }, 'Nenhuma rede escolhida.'),
-      button(f.varrendo ? 'Varrendo…' : 'Varrer redes', varrerRedesCrack, { ico: 'update', cls: 'primary', disabled: f.varrendo }));
+  // Opções no topo da ferramenta: deauth e Evil Twin (valem para a próxima captura).
+  panel.append(fieldset('Opções de captura',
+    el('label', { className: 'crack-deauth' },
+      el('input', { type: 'checkbox', checked: f.deauth !== false, disabled: f.clone === true, onchange: (e) => { f.deauth = e.target.checked; renderCrack(); } }),
+      ' Forçar reconexão (deauth) — derruba os aparelhos da SUA rede para o handshake aparecer sozinho'),
+    el('label', { className: 'crack-deauth' },
+      el('input', { type: 'checkbox', checked: f.clone === true, onchange: (e) => { f.clone = e.target.checked; renderCrack(); } }),
+      ' Evil Twin (clona o AP) — sobe um gêmeo da rede (mesmo nome/MAC) que ajuda a derrubar quem ignora deauth. Não vence PMF/WPA3.'),
+    el('p', { className: 'muted' }, f.deauth !== false
+      ? 'Com deauth ligado, o próprio ESPZ expulsa os aparelhos da rede e eles reconectam sozinhos — o handshake aparece sem você fazer nada. Deixe um aparelho ligado perto.'
+      : 'Sem deauth (passivo): CONECTE um aparelho à rede (ou reconecte o seu na banda 2,4 GHz) para o roteador mandar o handshake com o PMKID.')));
 
-  const corpoAlvo = [alvoConteudo];
+  // Varredura + alternador de vista (lista/grade).
+  const temRedes = Boolean(f.redes && f.redes.length);
+  const topo = el('div', { className: 'row' },
+    button(f.varrendo ? 'Varrendo…' : (f.redes ? 'Varrer de novo' : 'Varrer redes'), varrerRedesCrack,
+      { ico: 'update', cls: f.redes ? 'small' : 'primary', disabled: f.varrendo }));
+  if (temRedes) {
+    const grade = f.vista === 'grade';
+    topo.append(
+      button('Lista', () => { f.vista = 'lista'; renderCrack(); }, { cls: 'small' + (grade ? '' : ' primary') }),
+      button('Grade', () => { f.vista = 'grade'; renderCrack(); }, { cls: 'small' + (grade ? ' primary' : '') }));
+  }
+  panel.append(topo);
   if (f.varrendo) {
-    corpoAlvo.push(el('div', { className: 'crack-prog' },
+    panel.append(el('div', { className: 'crack-prog' },
       el('progress'),
       el('p', { className: 'muted crack-fase' }, 'Fase: Varredura de redes Wi-Fi (2,4 GHz)…')));
   }
-  panel.append(fieldset('Rede alvo', ...corpoAlvo));
-
   if (f.redes) drawListaCrack(panel, f);
-
-  const pode = Boolean(alvo);
-  panel.append(el('label', { className: 'crack-deauth' },
-    el('input', { type: 'checkbox', checked: f.deauth !== false, disabled: f.clone === true, onchange: (e) => { f.deauth = e.target.checked; } }),
-    ' Forçar reconexão (deauth) na rede alvo — derruba os aparelhos da SUA rede para o handshake aparecer sozinho'));
-  panel.append(el('label', { className: 'crack-deauth' },
-    el('input', { type: 'checkbox', checked: f.clone === true, onchange: (e) => { f.clone = e.target.checked; renderCrack(); } }),
-    ' Evil Twin (clona o AP) — sobe um gêmeo da rede (mesmo nome/MAC) que ajuda a derrubar quem ignora deauth. Não vence PMF/WPA3.'));
-  panel.append(el('div', { className: 'buttons' },
-    button('Capturar PMKID / Handshake', () => iniciarCapturaCrack(alvo), { ico: 'play', cls: 'primary', disabled: !pode })),
-  el('p', { className: 'muted' }, f.deauth !== false
-    ? 'Com deauth ligado, o próprio ESPZ expulsa os aparelhos da rede alvo e eles reconectam sozinhos — o handshake aparece sem você fazer nada. Deixe um aparelho ligado perto.'
-    : 'Sem deauth (passivo): CONECTE um aparelho à rede alvo (ou reconecte o seu na banda 2,4 GHz) para o roteador mandar o handshake com o PMKID.'));
 }
 
 // Intensidade do sinal (dBm) como barra de carregamento: −90 dBm ≈ 0%, −30 dBm ≈ 100%.
@@ -853,15 +853,29 @@ function barraSinal(rssi) {
 
 function drawListaCrack(panel, f) {
   if (!f.redes.length) { panel.append(el('p', { className: 'empty' }, 'Nenhuma rede encontrada.')); return; }
+  const capturavel = (r) => /^WPA/i.test(r.seguranca) && !r.oculta;  // só WPA/WPA2/WPA3 têm handshake; aberta/WEP não, oculta não tem SSID
+  const segTag = (r) => el('span', { className: 'seg seg-' + (r.seguranca === 'aberta' ? 'aberta' : r.seguranca.startsWith('WEP') ? 'fraca' : 'ok') }, r.seguranca);
+  const play = (r) => capturavel(r)
+    ? button('', () => iniciarCapturaCrack(r), { ico: 'play', cls: 'primary small', title: 'Capturar PMKID / Handshake' })
+    : el('span', { className: 'muted', title: 'Sem handshake WPA' }, '—');
+  const titulo = `Redes encontradas (${f.redes.length})`;
+
+  if (f.vista === 'grade') {
+    const cartoes = f.redes.map((r) => el('div', { className: 'rede-cartao' },
+      el('div', { className: 'rede-cab' }, el('b', {}, r.oculta ? '(oculta)' : r.ssid), play(r)),
+      el('small', { className: 'muted' }, r.bssid),
+      el('div', { className: 'rede-meta' }, segTag(r), el('span', { className: 'muted' }, `canal ${r.canal}`)),
+      barraSinal(r.rssi)));
+    panel.append(fieldset(titulo, el('div', { className: 'ferr-grade' }, ...cartoes)));
+    return;
+  }
   const linha = (r) => el('tr', {},
     el('td', { className: 'name' }, r.oculta ? el('i', {}, '(oculta)') : r.ssid, el('br'), el('small', { className: 'muted' }, r.bssid)),
-    el('td', { className: 'fit' }, el('span', { className: 'seg seg-' + (r.seguranca === 'aberta' ? 'aberta' : r.seguranca.startsWith('WEP') ? 'fraca' : 'ok') }, r.seguranca)),
+    el('td', { className: 'fit' }, segTag(r)),
     el('td', { className: 'fit' }, `ch ${r.canal}`),
     el('td', { className: 'fit sinal-cel' }, barraSinal(r.rssi)),
-    el('td', { className: 'fit' }, r.seguranca === 'aberta' || r.oculta ? '' :
-      button('Escolher', () => { f.alvo = r; renderCrack(); }, { cls: 'small' })));
-  panel.append(fieldset(`Redes encontradas (${f.redes.length})`,
-    el('table', { className: 'detailed list' }, el('tbody', {}, f.redes.map(linha)))));
+    el('td', { className: 'fit' }, play(r)));
+  panel.append(fieldset(titulo, el('table', { className: 'detailed list' }, el('tbody', {}, f.redes.map(linha)))));
 }
 
 function drawCapturaCrack(panel, f, c) {
@@ -975,7 +989,7 @@ function drawHashcatTool(panel) {
   const capSel = ht.capId && col[ht.capId] ? col[ht.capId] : null;
 
   if (!ids.length) {
-    campos.push(note('info', 'Nenhuma captura guardada. Capture um handshake (ferramenta Captura de handshake) ou importe um .hc22000 na aba Capturas.'));
+    campos.push(note('info', 'Nenhuma captura guardada. Capture um handshake (ferramenta Captura de handshake) ou importe um .hc22000 na ferramenta Key DB.'));
   } else {
     const opc = ids.map((id) => [id, `${col[id].ssid || id} · ${tipoCurto(col[id].tipo)}`]);
     const dd = dropdown({ 'aria-label': 'Captura a quebrar' }, opc, ht.capId);
@@ -1151,7 +1165,7 @@ async function apagarWordlist(nome) {
   await carregarWordlists();  // já re-renderiza a ferramenta
 }
 
-// ---------- ferramenta Key DB (senhas recuperadas, no servidor do PC) ----------
+// ---------- ferramenta Key DB (galeria: capturas no aparelho + senhas quebradas no PC) ----------
 const renderKeyDb = () => renderSe('keydb');
 const keydbCache = () => (state.keydb ||= { chaves: null, carregando: false });
 
@@ -1164,6 +1178,65 @@ async function carregarChaves() {
     c.chaves = Array.isArray(j.chaves) ? j.chaves : [];
   } catch { c.chaves = c.chaves || []; }
   c.carregando = false;
+  renderKeyDb();
+}
+
+// BSSID em aa:bb:cc:dd:ee:ff minúsculo (ou '' se não casar). Dá a identidade da rede na junção do Key DB.
+function normalizarBssid(b) {
+  return (String(b || '').toLowerCase().match(/[0-9a-f]{2}/g) || []).slice(0, 6).join(':');
+}
+
+// Junta as capturas (localStorage, por nome da rede) com as senhas quebradas (servidor) numa lista por rede.
+// A chave de junção é o BSSID (quando houver) — assim redes de mesmo SSID e BSSID diferente não se misturam —
+// senão o SSID.
+function redeVaziaKeyDb(chave, nome) {
+  return {
+    chave, nome: nome || '', ssid: '', bssid: '', canal: null, tipo: '',
+    hc22000: '', pcap: '', seguranca: '', senha: '', quando: 0, capId: '', keyId: '',
+  };
+}
+
+function montarRedesKeyDb() {
+  const mapa = {};
+  const col = lerCapturas();
+  for (const id of Object.keys(col)) {
+    const e = col[id];
+    const chave = normalizarBssid(e.bssid) || (e.ssid || id).toLowerCase();
+    mapa[chave] = Object.assign(redeVaziaKeyDb(chave, e.ssid || id), {
+      ssid: e.ssid || '', bssid: e.bssid || '', canal: e.canal ?? null,
+      tipo: e.tipo || '', hc22000: e.hc22000 || '', pcap: e.pcap || '',
+      quando: e.quando || 0, capId: id,
+    });
+  }
+  for (const k of (keydbCache().chaves || [])) {
+    const chave = normalizarBssid(k.bssid) || (k.ssid || '').toLowerCase();
+    if (!chave) continue;
+    const alvo = (mapa[chave] ||= redeVaziaKeyDb(chave, k.ssid || k.bssid));
+    alvo.senha = k.senha || '';
+    alvo.seguranca = k.seguranca || alvo.seguranca;
+    alvo.keyId = k.id || '';
+    if (!alvo.bssid) alvo.bssid = k.bssid || '';
+    if (!alvo.nome) alvo.nome = k.ssid || k.bssid;
+    alvo.quando = Math.max(alvo.quando || 0, k.quando || 0);
+  }
+  return Object.values(mapa).sort((a, b) => (b.quando || 0) - (a.quando || 0));
+}
+
+// Apaga uma rede da galeria: a senha (servidor) primeiro e, só se der certo, a captura (localStorage) —
+// assim um servidor fora do ar não deixa a captura apagada e a senha para trás (meia-exclusão).
+async function apagarRedeKeyDb(c) {
+  if (!await ask('Key DB', `Apagar "${c.nome}" (captura e senha)?`, 'Apagar', 'kill')) return;
+  if (c.keyId) {
+    try {
+      const j = await (await fetch('/crack/chaves/apagar', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.keyId }),
+      })).json();
+      keydbCache().chaves = Array.isArray(j.chaves) ? j.chaves : (keydbCache().chaves || []).filter((k) => k.id !== c.keyId);
+    } catch {
+      return showError(new Error('Servidor fora do ar: nada foi apagado. Tente de novo com o servidor ligado.'));
+    }
+  }
+  if (c.capId) apagarCapturaSalva(c.capId);
   renderKeyDb();
 }
 
@@ -1192,72 +1265,50 @@ async function salvarChaveDoCrack() {
   } catch { hc.salvo = false; }  // deixa tentar de novo (ex. manualmente) se falhou
 }
 
-async function guardarChaveManual(st) {
-  if (!st.senha.trim()) return message('Key DB', 'Informe a senha.', 'error');
-  if (!st.ssid.trim() && !st.bssid.trim()) return message('Key DB', 'Informe o SSID ou o BSSID.', 'error');
-  try {
-    await salvarChaveNoDb({ ssid: st.ssid, bssid: st.bssid, seguranca: st.seguranca, senha: st.senha });
-    st.ssid = ''; st.bssid = ''; st.seguranca = ''; st.senha = '';
-    balloon('Chave guardada no Key DB.');
-    renderKeyDb();
-  } catch (err) { showError(err); }
-}
-
-async function apagarChaveDb(id, nome) {
-  if (!await ask('Key DB', `Apagar a chave de "${nome}"?`, 'Apagar', 'kill')) return;
-  try {
-    const resp = await fetch('/crack/chaves/apagar', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
-    });
-    const j = await resp.json();
-    keydbCache().chaves = Array.isArray(j.chaves) ? j.chaves : keydbCache().chaves;
-    renderKeyDb();
-  } catch (err) { showError(err); }
-}
-
-function exportarChaves(arr) {
-  const texto = arr.map((e) => [e.ssid || '(sem SSID)', e.bssid || '(sem BSSID)', e.seguranca || '', e.senha]
+// Exporta as senhas quebradas (SSID | BSSID | segurança | senha) num .txt.
+function exportarChaves(chaves) {
+  const texto = (chaves || []).map((e) => [e.ssid || '(sem SSID)', e.bssid || '(sem BSSID)', e.seguranca || '', e.senha]
     .join(' | ')).join('\n') + '\n';
   baixarTexto('keydb.txt', texto);
 }
 
 function drawKeyDb(panel) {
-  if (window.__ESPZ_PC__ !== true) {
-    panel.append(note('info', 'O Key DB fica no servidor do PC. Abra o app pelo servidor do PC (USB) para usá-lo.'));
+  const pc = window.__ESPZ_PC__ === true;
+  if (pc && keydbCache().chaves === null) carregarChaves();  // senhas só existem no servidor do PC
+  panel.append(note('info', pc
+    ? 'Suas redes: o .hc22000 de cada captura e a senha recuperada pelo Crack (que grava aqui sozinho). Só das suas redes — é estudo.'
+    : 'Suas capturas (.hc22000) guardadas no aparelho. As senhas quebradas aparecem quando você abre pelo servidor do PC. Só das suas redes — é estudo.'));
+
+  const redes = montarRedesKeyDb();
+  const cabecalho = [button('Importar .hc22000', () => escolherEImportarHc(), { ico: 'disk' })];
+  if (pc && redes.some((c) => c.senha)) {
+    cabecalho.push(button('Exportar senhas (.txt)', () => exportarChaves(keydbCache().chaves || []), { ico: 'disk' }));
+  }
+  panel.append(el('div', { className: 'buttons' }, ...cabecalho));
+
+  if (pc && keydbCache().carregando && keydbCache().chaves === null) {
+    panel.append(el('p', { className: 'muted' }, 'Carregando senhas do servidor…'));
+  }
+  if (!redes.length) {
+    panel.append(el('p', { className: 'empty' }, 'Nenhuma rede ainda. Capture um handshake (ferramenta Captura de handshake) ou importe um .hc22000.'));
     return;
   }
-  const c = keydbCache();
-  if (c.chaves === null) carregarChaves();
-  panel.append(note('info', 'Banco das senhas que você recuperou (SSID/BSSID → senha). Fica no PC, separado do log. O Crack guarda sozinho ao achar. Só das suas redes — é estudo.'));
-
-  const st = (state.keydbForm ||= { ssid: '', bssid: '', seguranca: '', senha: '' });
-  const campo = (rotulo, chave, ph) => el('div', { className: 'field' }, el('label', {}, rotulo),
-    el('input', { type: 'text', value: st[chave] || '', placeholder: ph || '', autocomplete: 'off', 'aria-label': rotulo,
-      oninput: (e) => { st[chave] = e.target.value; } }));
-  panel.append(fieldset('Adicionar à mão',
-    campo('SSID (nome da rede):', 'ssid'),
-    campo('BSSID:', 'bssid', 'aa:bb:cc:dd:ee:ff'),
-    campo('Segurança:', 'seguranca', 'WPA2'),
-    campo('Senha:', 'senha'),
-    el('div', { className: 'buttons' }, button('Guardar', () => guardarChaveManual(st), { ico: 'disk', cls: 'primary' }))));
-
-  const chaves = c.chaves;
-  if (c.carregando && chaves === null) { panel.append(el('p', { className: 'muted' }, 'Carregando…')); return; }
-  const arr = Array.isArray(chaves) ? [...chaves].sort((a, b) => (b.quando || 0) - (a.quando || 0)) : [];
-  if (!arr.length) {
-    panel.append(el('p', { className: 'empty' }, 'Nenhuma chave ainda. Quebre uma senha no Crack (guarda sozinho) ou adicione à mão.'));
-    return;
-  }
-  panel.append(el('div', { className: 'buttons' }, button('Exportar tudo (.txt)', () => exportarChaves(arr), { ico: 'disk' })));
-  for (const e of arr) {
-    const nome = e.ssid || e.id;
-    const quando = e.quando ? new Date(e.quando).toLocaleString('pt-BR') : '-';
-    const detalhe = [e.bssid || '(sem BSSID)', e.seguranca || null, quando].filter(Boolean).join(' · ');
-    panel.append(fieldset(nome, el('div', {},
-      el('p', { className: 'muted' }, detalhe),
-      el('pre', { className: 'hc' }, e.senha),
-      el('div', { className: 'buttons' },
-        button('Apagar', () => apagarChaveDb(e.id, nome), { ico: 'trash' })))));
+  for (const c of redes) {
+    const quando = c.quando ? new Date(c.quando).toLocaleString('pt-BR') : '-';
+    const detalhe = [c.bssid || '(sem BSSID)', c.seguranca || null, c.canal ? `canal ${c.canal}` : null,
+      c.tipo ? tipoCurto(c.tipo) : null, quando].filter(Boolean).join(' · ');
+    const corpo = [el('p', { className: 'muted' }, detalhe)];
+    if (c.senha) corpo.push(note('ok', 'Senha:'), el('pre', { className: 'hc' }, c.senha));
+    if (c.hc22000) corpo.push(el('p', { className: 'muted' }, '.hc22000:'), el('pre', { className: 'hc' }, c.hc22000));
+    const acoes = [
+      c.hc22000 ? button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(c.nome)}.hc22000`, c.hc22000), { ico: 'disk' }) : null,
+      c.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(c.nome)}.pcap`, c.pcap), { ico: 'disk' }) : null,
+      c.hc22000 && pc ? button('Quebrar', () => abrirNoCrack(c.capId), { ico: 'key', cls: 'primary' }) : null,
+      button('Apagar', () => apagarRedeKeyDb(c), { ico: 'trash' }),
+    ];
+    panel.append(fieldset(c.nome, el('div', {},
+      ...corpo,
+      el('div', { className: 'buttons' }, ...acoes))));
   }
 }
 
@@ -1286,7 +1337,7 @@ function desenharCaptura(box, c) {
       filhos.push(el('div', { className: 'buttons' },
         button('Quebrar no Crack (hashcat)', () => abrirCrackComCaptura(c), { ico: 'key', cls: 'primary' })));
     } else {
-      filhos.push(note('info', 'Guardado na aba Capturas. Para quebrar, abra o app pelo servidor do PC (ferramenta Crack) ou rode  hashcat -m 22000 arquivo.hc22000 rockyou.txt. Só na sua rede.'));
+      filhos.push(note('info', 'Guardado no Key DB. Para quebrar, abra o app pelo servidor do PC (ferramenta Crack) ou rode  hashcat -m 22000 arquivo.hc22000 rockyou.txt. Só na sua rede.'));
     }
   } else if (r) {
     filhos.push(
@@ -1423,37 +1474,6 @@ function abrirNoCrack(id) {
   const ht = crackToolState();
   ht.capId = id;
   Ferramentas.abrir('hashcat');
-}
-
-function drawCapturas(panel) {
-  panel.append(note('info', 'Os .hc22000 capturados ficam guardados aqui no aparelho (navegador), com o nome da rede como identificador — uma entrada por rede, a recaptura substitui. Só da sua rede: é estudo.'));
-  panel.append(el('div', { className: 'buttons' },
-    button('Importar .hc22000', () => escolherEImportarHc(), { ico: 'disk' })));
-  const col = lerCapturas();
-  const ids = Object.keys(col).sort((a, b) => (col[b].quando || 0) - (col[a].quando || 0));
-  if (!ids.length) {
-    panel.append(el('p', { className: 'empty' }, 'Nenhuma captura ainda. Capture um handshake na aba Ferramentas → ESPZcrack, ou importe um arquivo .hc22000.'));
-    return;
-  }
-  for (const id of ids) {
-    const e = col[id];
-    const nome = e.ssid || id;
-    const quando = e.quando ? new Date(e.quando).toLocaleString('pt-BR') : '-';
-    const detalhe = [e.bssid || '(sem BSSID)', e.canal ? `canal ${e.canal}` : null, tipoCurto(e.tipo), quando]
-      .filter(Boolean).join(' · ');
-    const acoes = [
-      button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(nome)}.hc22000`, e.hc22000), { ico: 'disk' }),
-      e.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(nome)}.pcap`, e.pcap), { ico: 'disk' }) : null,
-      window.__ESPZ_PC__ === true ? button('Quebrar', () => abrirNoCrack(id), { ico: 'key', cls: 'primary' }) : null,
-      button('Apagar', async () => {
-        if (await ask('Capturas', `Apagar a captura de "${nome}"?`, 'Apagar', 'kill')) { apagarCapturaSalva(id); drawPanel(); }
-      }, { ico: 'trash' }),
-    ].filter(Boolean);
-    panel.append(fieldset(nome, el('div', {},
-      el('p', { className: 'muted' }, detalhe),
-      el('pre', { className: 'hc' }, e.hc22000),
-      el('div', { className: 'buttons' }, ...acoes))));
-  }
 }
 
 // ---------- Aparelho ----------

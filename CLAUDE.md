@@ -60,19 +60,23 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.
   - `app.js` escolhe o transporte: `window.EspzNativo` existe → ponte nativa do app; senão, WebSocket em `location.host`.
-  - `ferramentas.js` monta o menu a partir do catálogo que o firmware manda (`sistema.catalogo`) e dá a UI de cada
-    ferramenta. As da Wi-Fi/GPIO rodam no ESP; **Crack (hashcat)** e **Gerador de wordlist** são do PC — o app as
-    acrescenta ao menu (categoria "Ferramentas do PC") só quando `window.__ESPZ_PC__` (servidas pelo servidor), e
-    falam com as rotas `/crack/*` do servidor, não com um módulo do firmware. Estilo aircrack: **Captura de
-    handshake** (varredura + captura + `.hc22000`/`.pcap`), **Gerador de wordlist** (combina caracteres num arquivo em
-    `servidor/wordlists/`), **Crack** (escolhe a captura e roda o hashcat) e **Key DB** (banco das senhas recuperadas)
-    são ferramentas separadas. O Crack tem dois modos: **Wordlist** (`-a 0`: lista escolhida + regra best64 opcional)
-    e **Máscara** (`-a 3`: gera os candidatos direto na GPU, sem lista — ex. `?d?d?d?d?d?d?d?d` = 8 dígitos). O servidor
-    valida a máscara (`validar_mascara`: só placeholders `?d ?l ?u ?s ?a ?b ?h ?H`, sem charset custom) e barra keyspace
-    acima de `MASK_CAP_KEYSPACE` (o cliente espelha o valor na prévia). O **Key DB** guarda SSID/BSSID → senha em
-    `servidor/chaves.json` (fora do git, SEPARADO do log): o Crack grava sozinho ao achar a senha (o cliente POSTa em
-    `/crack/chaves/salvar` com os metadados da captura), e dá para adicionar à mão, apagar e exportar. A varredura
-    mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
+  - `ferramentas.js` monta o menu a partir do catálogo que o firmware manda (`sistema.catalogo`) mais duas fontes
+    que **não** dependem do ESP: **Dados** (sempre presente: a ferramenta **Key DB**) e **Ferramentas do PC**
+    (**Crack (hashcat)** e **Gerador de wordlist**, só quando `window.__ESPZ_PC__`, servidas pelo servidor; falam com
+    as rotas `/crack/*`, não com o firmware). O menu mostra Key DB e as de PC mesmo sem o catálogo carregado. Estilo
+    aircrack, cada função é uma ferramenta: **Captura de handshake** (varredura + captura + `.hc22000`/`.pcap`),
+    **Gerador de wordlist** (combina caracteres num arquivo em `servidor/wordlists/`), **Crack** (escolhe a captura e
+    roda o hashcat) e **Key DB**. A **Captura de handshake** não tem campo "rede alvo": a varredura lista as redes
+    (nome, MAC, cripto, canal, sinal RSSI como barra) em **lista ou grade**, e o botão ▶ em cada rede WPA já inicia a
+    captura; as opções **deauth** e **Evil Twin** ficam no topo da ferramenta. O Crack tem dois modos: **Wordlist**
+    (`-a 0`: lista escolhida + regra best64 opcional) e **Máscara** (`-a 3`: gera os candidatos direto na GPU, sem
+    lista — ex. `?d?d?d?d?d?d?d?d` = 8 dígitos); o servidor valida a máscara (`validar_mascara`: só placeholders
+    `?d ?l ?u ?s ?a ?b ?h ?H`, sem charset custom) e barra keyspace acima de `MASK_CAP_KEYSPACE` (o cliente espelha o
+    valor na prévia). O **Key DB** é uma **galeria por rede** (absorveu a antiga aba Capturas): junta, por BSSID
+    (senão SSID), a captura `.hc22000`/`.pcap` (localStorage, aparece no celular e no PC) e, no PC, a senha recuperada
+    pelo Crack, que grava sozinho ao achar (o cliente POSTa em `/crack/chaves/salvar` com os metadados da captura,
+    guardado em `servidor/chaves.json`, fora do git e SEPARADO do log). Dá para importar `.hc22000`, salvar/exportar e
+    apagar (não há adição manual). **Não existe mais a aba Capturas** nem a página `/crack` do servidor.
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma

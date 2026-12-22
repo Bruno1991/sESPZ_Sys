@@ -164,6 +164,14 @@ progress { width: 100%; }
 .sinal-fraca { background: #d9502e; }
 .sinal-txt { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 16px; color: #000; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
 
+/* Cartão de rede da vista em grade (o contêiner reaproveita .ferr-grade) */
+.rede-cartao { border: 1px solid #a9a9a9; background: #fff; box-shadow: inset 1px 1px #fff, inset -1px -1px #c9c9b6; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.rede-cartao .rede-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rede-cartao .rede-cab b { color: #003399; overflow-wrap: anywhere; }
+.rede-cartao .rede-cab button { flex: none; }
+.rede-cartao > small { overflow-wrap: anywhere; }
+.rede-cartao .rede-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+
 /* ESPZcrack: progresso, passos e saída hc22000/hashcat */
 .crack-prog { margin: 8px 0; }
 .crack-fase { margin: 4px 0 0; font-size: 12px; }
