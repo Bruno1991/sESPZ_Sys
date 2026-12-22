@@ -41,13 +41,20 @@ catálogo; a página não conhece ferramenta nenhuma por nome — desenha o que 
 
 ### A suíte no firmware
 
-Cada ferramenta é um módulo em `firmware/src/ferramentas/` que se registra numa tabela única (em `suite.cpp`), com:
-- **identidade:** `categoria`, `id`, `titulo`, `icone`, `descricao` (vai para o catálogo que o app lê);
-- **ciclo:** `chamar(fn, args, valor, erro)`, e opcionalmente `cuidar()` (chamado pelo `loop()`) e `parar()`;
-- **views declaradas:** que telas genéricas a ferramenta usa (lista, formulário, progresso, resultado).
+Cada ferramenta é um módulo em `firmware/src/ferramentas/` (`espzcrack.cpp`, `pinos.cpp`) com:
+- **identidade no catálogo:** `suite.cpp` (`catalogoFerramentas`) monta a lista de categorias e ferramentas
+  (`categoria`, `id`, `titulo`, `icone`, `descricao`) que o app lê por `sistema.catalogo`. É a única fonte da verdade
+  do menu; nada de ferramenta é descoberto no telefone;
+- **chamadas:** cada módulo expõe uma função global `chamar<Modulo>(fn, args, valor, erro)`
+  (`chamarPino`, `chamarCrack`), e `sessao.cpp` despacha por `mod` (string) em `chamar()`:
+  `sistema`→`chamarSistema`, `pino`→`chamarPino`, `crack`→`chamarCrack`;
+- **ciclo:** o `loop()` em `main.cpp` chama as funções `cuidar<Parte>()` a cada volta (`cuidarCrack`, etc.); a
+  partida usa `iniciar<Parte>()`.
 
-`sessao.cpp` despacha as chamadas para a suíte; a suíte roteia pela `id` da ferramenta. Nada de ferramenta é
-descoberto no telefone — o catálogo vem do `chamar ferramentas.catalogo`.
+O despacho hoje é **explícito** (um `if/else if` por `mod` em `sessao.cpp`), não por tabela. Uma **tabela única de
+registro** (`FerramentaDef` com identidade + `chamar`/`cuidar`/`parar`) é o alvo futuro (ver `REFACTOR_PLAN.md`,
+Lote D-arq): removeria as listas de módulos repetidas, mas muda estrutura interna sem rede de testes — por isso é
+revisão manual, não fato.
 
 ## Nomenclatura
 
@@ -60,7 +67,8 @@ descoberto no telefone — o catálogo vem do `chamar ferramentas.catalogo`.
   - Tipos em `PascalCase` (`Sessao`, `Fase`, `FerramentaDef`).
   - Macros e constantes de configuração em `MAIUSCULAS` no `config.h`.
   - Funções que o `loop()` chama a cada volta: `cuidar<Parte>()`. Na partida: `iniciar<Parte>()`.
-  - Cada ferramenta responde por `bool chamar(fn, args, valor, erro)` dentro do seu módulo.
+  - Cada módulo de ferramenta expõe uma função global `bool chamar<Modulo>(fn, args, valor, erro)` (o sufixo porque
+    são funções globais, não métodos): `chamarPino`, `chamarCrack`.
 - **JavaScript:** funções e variáveis em `camelCase`; constantes de tabela em `MAIUSCULAS`. Módulos de navegador são
   IIFE que publicam um objeto (`window.Ferramentas`).
 - **Kotlin:** convenção do Kotlin, com nomes em português.

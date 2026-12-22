@@ -151,7 +151,8 @@ struct Sessao {
 };
 // sessoes[0] é sempre do Bluetooth e sessoes[1] sempre da USB (serial): a rede não toma essas vagas. As outras são
 // da rede, com folga para quem ainda não entrou.
-static Sessao sessoes[MAX_CONEXOES + 3];
+static const int SESSOES_RESERVADAS = 3;  // Bluetooth[0] + serial[1] + 1 de folga, além das MAX_CONEXOES da rede
+static Sessao sessoes[MAX_CONEXOES + SESSOES_RESERVADAS];
 static bool mandarEstado = false;
 static uint32_t canalAtual = 0;  // quem fez a chamada em andamento
 
@@ -254,9 +255,11 @@ static void entrou(Sessao &s) {
   JsonDocument hist;
   hist["t"] = "historico";
   JsonArray linhas = hist["linhas"].to<JsonArray>();
+  // Quebra o histórico em pedaços que caibam numa mensagem: abaixo de MAX_MENSAGEM (8192), com folga para o envelope.
+  const size_t HISTORICO_PEDACO = 7500;
   enviarHistorico([&](const char *l) {
     linhas.add(l);
-    if (linhas.size() > 1 && measureJson(hist) >= 7500) {
+    if (linhas.size() > 1 && measureJson(hist) >= HISTORICO_PEDACO) {
       linhas.remove(linhas.size() - 1);
       enviarJson(s.canal, hist);
       hist.clear();

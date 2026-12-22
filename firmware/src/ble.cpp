@@ -126,7 +126,7 @@ void bleRetomar() {
   iniciarBle();
 }
 
-void bleCuidar() {
+void cuidarBle() {
   if (evConectou.exchange(false, std::memory_order_acq_rel)) {
     registrar("BLE: conectou (intervalo %u)", (unsigned)evItvl.load(std::memory_order_acquire));
   }

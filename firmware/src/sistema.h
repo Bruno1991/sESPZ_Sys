@@ -49,7 +49,7 @@ bool wsExiste(uint32_t id);
 
 // ---- ble.cpp: Nordic UART
 void iniciarBle();
-void bleCuidar();
+void cuidarBle();
 void bleEnviar(const String &s);
 void bleFechar();
 bool bleConectado();

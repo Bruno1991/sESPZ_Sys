@@ -1,6 +1,54 @@
 # Plano de Refatoração — Suíte de Ferramentas Nativas
 Data: 2026-12-21 | Padrão: [STANDARDS.md](STANDARDS.md)
 
+---
+
+# Refatoração de consistência do firmware (21/12/2026)
+Escopo: `firmware/` (C++/PlatformIO). Linha de base: `pio run -d firmware` SUCCESS (Flash 37,7%, RAM 19,1%),
+`git status` limpo. **Firmware sem testes unitários** — validação por `pio run` + bancada (Regra 9: lotes acima do 2 =
+risco elevado). Diagnóstico: o firmware segue bem o STANDARDS.md; achados são poucos e pequenos.
+
+## Lote A — Alinhar STANDARDS.md ao código (só doc, não toca código) [Baixo] — FEITO (commit da 22/12)
+- [x] §"A suíte no firmware": hoje descreve uma **tabela única `FerramentaDef`** + "views declaradas" + "a suíte roteia
+  pela id" que **não existem**. A realidade: `suite.cpp` só monta o catálogo (`catalogoFerramentas`); o despacho é
+  explícito em `sessao.cpp` (`chamarSistema/chamarPino/chamarCrack`) e o ciclo em `main.cpp` (`loop()`). Reescrever a
+  seção para descrever o padrão real, deixando a tabela única como **alvo futuro** (ver Lote D), não como fato. [F2]
+- [x] §Nomenclatura: trocar "cada ferramenta responde por `chamar(...)`" por `chamar<Modulo>(...)` (são funções globais,
+  por isso o sufixo). [F3]
+
+## Lote B — Formatação mecânica [Baixo] — FEITO (nada a fazer)
+- [x] **Nada a fazer.** Sem formatador (decisão registrada); o código já é 2 espaços / LF / ≤120 col consistente.
+
+## Lote C — Nomes internos [Baixo, mas sem testes → validar na bancada] — FEITO (commit da 22/12)
+- [x] Renomear `bleCuidar` → `cuidarBle` em `sistema.h`, `ble.cpp` e a chamada no `loop()` de `main.cpp`. Padroniza
+  com `cuidarSessoes/Rede/Crack/Boot/Serial`. Símbolo interno (não aparece no `protocolo.md`). [F1]
+- **Porta:** `pio run` **byte a byte igual à base** (Flash 1.199.969, RAM 64560) → comportamento idêntico; bancada A23/BLE recomendada antes de Release.
+
+## Lote D — Padrões: números mágicos → constantes nomeadas [Médio, sem testes] — FEITO (commit da 22/12)
+- [x] Histórico: `40` (nº de linhas) e `120` (largura) viram `HISTORICO_N`/`HISTORICO_COL` (`static const int` em `main.cpp`).
+- [x] `sessao.cpp`: `7500` (limite do pedaço de histórico → `HISTORICO_PEDACO`, atrelado a `MAX_MENSAGEM`) e o `+3` de
+  `sessoes[MAX_CONEXOES + 3]` → `SESSOES_RESERVADAS` (BLE + serial + folga), com comentário.
+- **Risco:** Médio só porque não há teste automatizado; `pio run` byte a byte igual à base confirma comportamento idêntico.
+
+## Lote D-arq (revisão manual, FORA do automático) — tabela de registro da suíte [Alto, sem testes] — PENDENTE DE APROVAÇÃO
+- [ ] Implementar `FerramentaDef` (id, categoria, identidade + `chamar`/`cuidar`/`parar`) numa tabela única em
+  `suite.cpp`, e fazer `sessao.cpp`/`main.cpp`/`infoSistema` rotearem por ela — removendo as **3 listas de módulos
+  repetidas** [F4]. É o que o STANDARDS já almeja. **Não executar automaticamente:** muda estrutura interna, sem rede
+  de testes. Alternativa barata: aceitar o despacho explícito e só documentar (coberto pelo Lote A).
+
+## Fora de escopo (registrar, não corrigir)
+- Varredura renderizada em dois lugares (`rede.cpp` × `espzcrack.cpp`): formatos distintos e fronteiras isoladas
+  (Regra 4) — duplicação intencional.
+- `#define` × `constexpr`: padrão majoritário (`#define`) vence; não mexer.
+- [A-05] BLE/ws sem cifra e [A-06] bloqueio de PIN global: achados de auditoria, não de padronização.
+
+## Ordem e portões
+A (doc) → C (nome) → D (constantes). B vazio. D-arq só com aprovação à parte. Cada lote: `git status` limpo antes,
+um commit próprio, `pio run` comparado com a base; nunca `push` dentro do refactor.
+
+---
+
+
 ## Status (21/12/2026)
 - **Lotes 1, 2 e 3: FEITOS e validados no A23** (versão 0.4.0). Base, reorg do firmware em `src/ferramentas/`, e
   catálogo vindo do firmware (`sistema.catalogo`). O menu do app monta a partir do catálogo do ESP.

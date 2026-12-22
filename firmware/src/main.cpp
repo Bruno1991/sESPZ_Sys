@@ -4,7 +4,9 @@
 
 // ---------------------------------------------------------------- histórico
 
-static char historico[40][120];
+static const int HISTORICO_N = 40;    // linhas guardadas (anel)
+static const int HISTORICO_COL = 120; // tamanho máximo de cada linha
+static char historico[HISTORICO_N][HISTORICO_COL];
 static int hIni = 0, hN = 0;
 
 void registrar(const char *fmt, ...) {
@@ -13,16 +15,16 @@ void registrar(const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(msg, sizeof msg, fmt, ap);
   va_end(ap);
-  char *l = historico[(hIni + hN) % 40];
+  char *l = historico[(hIni + hN) % HISTORICO_N];
   snprintf(l, sizeof historico[0], "%lus %s", (unsigned long)(millis() / 1000), msg);
-  if (hN < 40) hN++;
-  else hIni = (hIni + 1) % 40;
+  if (hN < HISTORICO_N) hN++;
+  else hIni = (hIni + 1) % HISTORICO_N;
   Serial.println(l);
   enviarLogSessoes(l);
 }
 
 void enviarHistorico(std::function<void(const char *)> f) {
-  for (int i = 0; i < hN; i++) f(historico[(hIni + i) % 40]);
+  for (int i = 0; i < hN; i++) f(historico[(hIni + i) % HISTORICO_N]);
 }
 
 int bateriaMv() {
@@ -135,7 +137,7 @@ void setup() {
 
 void loop() {
   cuidarSessoes();
-  bleCuidar();
+  cuidarBle();
   cuidarRede();
   cuidarCrack();
   cuidarBoot();
