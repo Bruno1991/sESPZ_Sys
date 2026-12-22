@@ -492,8 +492,54 @@ def extrair_progresso_hashcat(linhas):
     return progresso, velocidade, restante
 
 
+# Teto do espaço de uma máscara (-a 3): segura máscaras gigantes que rodariam por tempo demais.
+# ~7 h na GPU do dono (~400 kH/s). O cliente espelha este valor para a prévia; a validação é aqui.
+MASK_CAP_KEYSPACE = 10_000_000_000
+# Tamanho de cada placeholder de máscara do hashcat. ?? (literal '?') e literais contam como 1.
+_MASK_CARGA = {"d": 10, "l": 26, "u": 26, "s": 33, "a": 95, "b": 256, "h": 16, "H": 16}
+
+
+def validar_mascara(mascara):
+    """Valida uma máscara do hashcat (-a 3) e devolve (keyspace, erro). Aceita só placeholders
+    ?d ?l ?u ?s ?a ?b ?h ?H (e ?? = '?') mais literais imprimíveis; recusa charsets custom (-1),
+    '-' inicial, espaços e keyspace acima do teto."""
+    m = (mascara or "").strip()
+    if not m:
+        return 0, "máscara vazia"
+    if len(m) > 128:
+        return 0, "máscara longa demais (máx. 128)"
+    if m[0] == "-":
+        return 0, "máscara não pode começar com '-'"
+    keyspace = 1
+    posicoes = 0
+    i = 0
+    while i < len(m):
+        ch = m[i]
+        if ch == "?":
+            if i + 1 >= len(m):
+                return 0, "máscara termina em '?'"
+            tipo = m[i + 1]
+            if tipo != "?":
+                if tipo not in _MASK_CARGA:
+                    return 0, f"placeholder '?{tipo}' inválido (use ?d ?l ?u ?s ?a ?b ?h ?H)"
+                keyspace *= _MASK_CARGA[tipo]
+            i += 2
+            posicoes += 1
+            continue
+        if not (32 < ord(ch) < 127):  # exclui espaço e controles
+            return 0, "só placeholders (?d…) e caracteres imprimíveis, sem espaços"
+        i += 1
+        posicoes += 1
+    if posicoes == 0:
+        return 0, "máscara vazia"
+    if keyspace > MASK_CAP_KEYSPACE:
+        return 0, f"máscara gera {keyspace:,} candidatos — acima do teto de {MASK_CAP_KEYSPACE:,}".replace(",", ".")
+    return keyspace, None
+
+
 class Hashcat:
-    """Roda um ataque de dicionário (rockyou + best64) sobre um .hc22000, um trabalho por vez (a GPU é uma só)."""
+    """Roda um ataque sobre um .hc22000, um trabalho por vez (a GPU é uma só): dicionário
+    (wordlist + best64 opcional, modo -a 0) ou máscara (-a 3)."""
 
     def __init__(self, exe, rockyou, rule):
         self.exe = exe
@@ -514,8 +560,7 @@ class Hashcat:
         if self.rule and not os.path.isfile(self.rule): f.append("best64.rule")
         return f
 
-    def rodar(self, hc_texto, wordlist=None, usar_regra=True):
-        wordlist = wordlist or self.rockyou
+    def rodar(self, hc_texto, wordlist=None, usar_regra=True, mascara=None):
         with self._op_lock:
             with self.lock:
                 rodando = bool(self.job and self.job["estado"] == "rodando")
@@ -528,11 +573,15 @@ class Hashcat:
                 f.write(hc_texto.strip() + "\n")
             self._seq += 1
             jid = f"{int(time.time() * 1000)}-{self._seq}"
-            cmd = [self.exe, "-m", "22000", hcfile, wordlist, "--potfile-disable",
-                   "--session", f"espz_{jid}",
-                   "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
-            if usar_regra and self.rule and os.path.isfile(self.rule):
-                cmd[4:4] = ["-r", self.rule]  # insere a regra logo após a wordlist
+            saida_comum = ["--potfile-disable", "--session", f"espz_{jid}",
+                           "-o", out, "--outfile-format", "2", "-w", "3", "--status", "--status-timer", "3"]
+            if mascara:  # ataque por máscara (-a 3): direto na GPU, sem wordlist nem regra
+                cmd = [self.exe, "-m", "22000", "-a", "3", hcfile, mascara] + saida_comum
+            else:  # ataque de dicionário (-a 0)
+                wordlist = wordlist or self.rockyou
+                cmd = [self.exe, "-m", "22000", hcfile, wordlist] + saida_comum
+                if usar_regra and self.rule and os.path.isfile(self.rule):
+                    cmd[5:5] = ["-r", self.rule]  # insere a regra logo após a wordlist
             job = {"id": jid, "estado": "rodando", "saida": [],
                    "achou": [], "dir": d, "out": out, "ini": time.time(), "proc": None}
             with self.lock:
@@ -803,6 +852,12 @@ class Handler(BaseHTTPRequestHandler):
             hc = j.get("hc", "")
             if "WPA*" not in hc:
                 return self._json({"erro": "cole as linhas WPA*01/WPA*02 do .hc22000"}, 400)
+            mascara = j.get("mascara", "")
+            if isinstance(mascara, str) and mascara.strip():  # modo máscara (-a 3)
+                _, err = validar_mascara(mascara)
+                if err:
+                    return self._json({"erro": err}, 400)
+                return self._json({"id": self.hc.rodar(hc, mascara=mascara.strip())})
             wl = None
             if j.get("wordlist"):
                 base = os.path.basename(str(j["wordlist"]))

@@ -15,7 +15,7 @@ Bluetooth. Serve para usar o ESPZ no computador e, principalmente, para não per
   (`servidor/espz_log.sqlite`, fora do git), para caçar bugs no app. Veja em `http://localhost:8765/logs`.
 - Dá suporte às **ferramentas de PC do hub** (só aparecem quando a página é servida por aqui): o **Gerador de
   wordlist** (gera combinações de um conjunto de caracteres e grava em `servidor/wordlists/`) e o **Crack**
-  (roda o **hashcat** sobre o `.hc22000` de uma captura, com a wordlist escolhida). As rotas são `/crack/wordlists`,
+  (roda o **hashcat** sobre o `.hc22000` de uma captura, por wordlist ou por máscara). As rotas são `/crack/wordlists`,
   `/crack/wordlist/gerar`, `/crack/wordlist/apagar`, `/crack/run`, `/crack/status` e `/crack/parar`. **Não há mais a
   página `/crack`** — tudo é no hub.
 
@@ -50,9 +50,17 @@ As ferramentas **Crack** e **Gerador de wordlist** ficam no hub (aba Ferramentas
 só quando a página é servida pelo PC). O Gerador combina os caracteres que você informar (números, letras e
 especiais, separados por vírgula) por produto cartesiano, nos comprimentos escolhidos, e grava em
 `servidor/wordlists/` (teto de segurança: 10 milhões de senhas / 256 MB por arquivo). O Crack escolhe uma captura
-(`.hc22000`) e uma wordlist e roda o hashcat.
+(`.hc22000`) e roda o hashcat em um de dois modos:
 
-O Crack precisa do **hashcat**, da **rockyou.txt** e da **best64.rule** (esta vem com o hashcat). O
+- **Wordlist** (`-a 0`): usa a lista escolhida, com a regra **best64** opcional (×77 — acha mais, mais lento).
+- **Máscara** (`-a 3`): o hashcat gera os candidatos direto na GPU, sem lista. Placeholders: `?d` número, `?l`
+  minúscula, `?u` maiúscula, `?s` símbolo, `?a` tudo. Ex.: `?d?d?d?d?d?d?d?d` = 8 dígitos (10⁸). Ideal quando você
+  sabe o formato da senha (ex. só números) — bem mais rápido que uma lista do mesmo tamanho. O servidor valida a
+  máscara e **barra** espaços acima do teto (`MASK_CAP_KEYSPACE`, 10 bilhões de candidatos, ~7 h na GPU do dono); a
+  ferramenta mostra a estimativa de candidatos e tempo antes de rodar.
+
+O Crack precisa do **hashcat** (os dois modos) e, só no modo Wordlist, da **rockyou.txt** e da **best64.rule** (esta
+vem com o hashcat). O
 servidor acha o `hashcat.exe` pelo `PATH`, por `C:\dev\hashcat*\hashcat.exe` ou pela variável `HASHCAT`, e procura a
 rockyou em `servidor/wordlists/rockyou.txt` (fora do git). Para montar:
 

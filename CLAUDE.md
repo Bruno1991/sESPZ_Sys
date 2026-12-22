@@ -65,8 +65,11 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
     acrescenta ao menu (categoria "Ferramentas do PC") só quando `window.__ESPZ_PC__` (servidas pelo servidor), e
     falam com as rotas `/crack/*` do servidor, não com um módulo do firmware. Estilo aircrack: **Captura de
     handshake** (varredura + captura + `.hc22000`/`.pcap`), **Gerador de wordlist** (combina caracteres num arquivo em
-    `servidor/wordlists/`) e **Crack** (escolhe captura + wordlist e roda o hashcat) são ferramentas separadas. A
-    varredura mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
+    `servidor/wordlists/`) e **Crack** (escolhe a captura e roda o hashcat) são ferramentas separadas. O Crack tem
+    dois modos: **Wordlist** (`-a 0`: lista escolhida + regra best64 opcional) e **Máscara** (`-a 3`: gera os
+    candidatos direto na GPU, sem lista — ex. `?d?d?d?d?d?d?d?d` = 8 dígitos). O servidor valida a máscara
+    (`validar_mascara`: só placeholders `?d ?l ?u ?s ?a ?b ?h ?H`, sem charset custom) e barra keyspace acima de
+    `MASK_CAP_KEYSPACE` (o cliente espelha o valor na prévia). A varredura mostra a intensidade do sinal (RSSI) como barra. **Não existe mais a página `/crack`** do servidor.
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma

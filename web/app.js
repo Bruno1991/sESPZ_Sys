@@ -557,9 +557,38 @@ const wlCache = () => (state.wlc ||= { listas: null, carregando: false, temRegra
 // Estado da ferramenta Crack (hashcat): só a seleção (captura, wordlist escolhida e regra best64).
 const crackToolState = () => {
   const f = crackState();
-  f.ht ||= { capId: '', lista: '', regra: true };
+  f.ht ||= { capId: '', lista: '', regra: true, modo: 'lista', mascara: '?d?d?d?d?d?d?d?d' };
   return f.ht;
 };
+// Carga de cada placeholder de máscara do hashcat; espelha _MASK_CARGA do servidor.
+const MASK_CARGA = { d: 10, l: 26, u: 26, s: 33, a: 95, b: 256, h: 16, H: 16 };
+const MASK_TETO_KEYSPACE = 10000000000; // manter igual a MASK_CAP_KEYSPACE do servidor
+// Calcula o nº de candidatos de uma máscara (-a 3); devolve { ks } ou { erro }.
+function keyspaceMascara(mascara) {
+  const m = (mascara || '').trim();
+  if (!m) return { erro: 'máscara vazia' };
+  let ks = 1;
+  let pos = 0;
+  let i = 0;
+  while (i < m.length) {
+    const ch = m[i];
+    if (ch === '?') {
+      const t = m[i + 1];
+      if (t === undefined) return { erro: "termina em '?'" };
+      if (t !== '?') {
+        if (!(t in MASK_CARGA)) return { erro: `?${t} inválido` };
+        ks *= MASK_CARGA[t];
+      }
+      i += 2; pos += 1; continue;
+    }
+    const code = ch.charCodeAt(0);
+    if (!(code > 32 && code < 127)) return { erro: 'caractere inválido' };
+    i += 1; pos += 1;
+  }
+  if (!pos) return { erro: 'máscara vazia' };
+  return { ks };
+}
+const fmtTempoCrack = (s) => (s < 90 ? `${Math.ceil(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
 // Estado da ferramenta Gerador de wordlist (apenas o formulário).
 const wordlistState = () => (state.wl ||= { nome: '', numeros: '', letras: '', especiais: '', min: 8, max: 8, gerando: false });
 let hcReatado = false;  // só tenta reatar ao job do hashcat uma vez por carga da página
@@ -655,16 +684,17 @@ async function reatarHashcat() {
   } catch { /* servidor sem job ou fora do ar */ }
 }
 
-async function iniciarHashcat(hcTexto, wordlist, regra) {
+async function iniciarHashcat(hcTexto, wordlist, regra, mascara) {
   limparTimerHc();
   const f = crackState();
-  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null, wordlist };
+  const rotulo = mascara ? `máscara ${mascara}` : wordlist;
+  f.hc = { id: null, estado: 'iniciando', segundos: 0, saida: [], achou: [], erro: null, wordlist: rotulo };
   renderHashcatTool();
   try {
     const resp = await fetch('/crack/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hc: hcTexto, wordlist: wordlist || '', regra: regra !== false }),
+      body: JSON.stringify({ hc: hcTexto, wordlist: wordlist || '', regra: regra !== false, mascara: mascara || '' }),
     });
     const j = await resp.json();
     if (!resp.ok || j.erro) {
@@ -951,8 +981,37 @@ function drawHashcatTool(panel) {
     }
   }
 
+  // Modo de ataque: wordlist (-a 0) ou máscara (-a 3).
+  const modo = ht.modo === 'mascara' ? 'mascara' : 'lista';
+  const ddModo = dropdown({ 'aria-label': 'Modo de ataque' },
+    [['lista', 'Wordlist (lista de senhas)'], ['mascara', 'Máscara (gera direto na GPU)']], modo);
+  ddModo.select.addEventListener('change', () => { ht.modo = ddModo.select.value; renderHashcatTool(); });
+  campos.push(el('div', { className: 'field' }, el('label', {}, 'Modo:'), ddModo.wrap));
+
   const listas = c.listas;
-  if (c.carregando && listas === null) {
+  let maskErro = null;
+  if (modo === 'mascara') {
+    const estMask = el('p', { className: 'muted' });
+    const atualizarEstMask = () => {
+      const r = keyspaceMascara(ht.mascara);
+      if (r.erro) { estMask.textContent = `Máscara: ${r.erro}`; return; }
+      const acima = r.ks > MASK_TETO_KEYSPACE;
+      const ks = r.ks.toLocaleString('pt-BR');
+      estMask.textContent = acima
+        ? `${ks} candidatos — acima do teto (${MASK_TETO_KEYSPACE.toLocaleString('pt-BR')})`
+        : `${ks} candidatos · ~${fmtTempoCrack(r.ks / 400000)} na GPU (ref. ~400 kH/s)`;
+    };
+    const calcMaskErro = () => { const r = keyspaceMascara(ht.mascara); return r.erro || (r.ks > MASK_TETO_KEYSPACE ? 'acima do teto' : null); };
+    const inp = el('input', { type: 'text', value: ht.mascara || '', spellcheck: false, 'aria-label': 'Máscara',
+      oninput: (e) => { ht.mascara = e.target.value; maskErro = calcMaskErro(); atualizarEstMask(); botaoQuebrar(); } });
+    campos.push(el('div', { className: 'field' }, el('label', {}, 'Máscara:'), inp));
+    campos.push(el('div', { className: 'buttons' },
+      ...[6, 8, 10].map((n) => button(`${n} díg.`, () => { ht.mascara = '?d'.repeat(n); renderHashcatTool(); }, {}))));
+    campos.push(estMask);
+    campos.push(el('p', { className: 'muted' }, '?d número · ?l minúscula · ?u maiúscula · ?s símbolo · ?a tudo. Ex.: ?d?d?d?d?d?d?d?d = 8 dígitos.'));
+    atualizarEstMask();
+    maskErro = calcMaskErro();
+  } else if (c.carregando && listas === null) {
     campos.push(el('p', { className: 'muted' }, 'Carregando wordlists…'));
   } else if (!(listas && listas.length)) {
     campos.push(note('info', 'Nenhuma wordlist no servidor. Gere uma no Gerador de wordlist (ou coloque rockyou.txt em servidor/wordlists/).'));
@@ -971,9 +1030,14 @@ function drawHashcatTool(panel) {
   const hc = f.hc;
   const rodando = hc && (hc.estado === 'iniciando' || hc.estado === 'rodando');
   const hcTexto = capSel ? (capSel.hc22000 || '') : '';
-  campos.push(el('div', { className: 'buttons' },
-    button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto, ht.lista, ht.regra),
-      { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || !(listas && listas.length) }),
+  const botao = modo === 'mascara'
+    ? button('Quebrar com máscara (hashcat)', () => iniciarHashcat(hcTexto, null, false, ht.mascara),
+      { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || Boolean(maskErro) })
+    : button('Quebrar senha (hashcat)', () => iniciarHashcat(hcTexto, ht.lista, ht.regra),
+      { ico: 'play', cls: 'primary', disabled: Boolean(rodando) || !hcTexto || !(listas && listas.length) });
+  // Reavalia o estado do botão enquanto o usuário digita a máscara (sem redesenhar o formulário).
+  function botaoQuebrar() { botao.disabled = Boolean(rodando) || !hcTexto || Boolean(maskErro); }
+  campos.push(el('div', { className: 'buttons' }, botao,
     button('Importar .hc22000', () => escolherEImportarHc(), { ico: 'disk' })));
 
   panel.append(fieldset('Quebrar captura', ...campos));
