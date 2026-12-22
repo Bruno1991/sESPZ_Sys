@@ -45,11 +45,7 @@ rode `--parar` antes — ele encerra o servidor em execução e devolve a porta.
 
 A página `/crack` precisa do **hashcat**, da **rockyou.txt** e da **best64.rule** (esta vem com o hashcat). O
 servidor acha o `hashcat.exe` pelo `PATH`, por `C:\dev\hashcat*\hashcat.exe` ou pela variável `HASHCAT`, e procura a
-rockyou em `servidor/wordlists/rockyou.txt` (fora do git).
-
-Você pode **colar** as linhas `WPA*01`/`WPA*02` ou **importar** um ou mais arquivos `.hc22000` pelo botão
-**Importar .hc22000…** — o navegador lê os arquivos, fica só com as linhas `WPA*`, remove repetidas e acumula na
-caixa (bom para quebrar várias capturas de uma vez). Para montar o hashcat:
+rockyou em `servidor/wordlists/rockyou.txt` (fora do git). Para montar:
 
 ```bash
 # hashcat (portátil): baixe de https://hashcat.net/files/hashcat-6.2.6.7z e extraia em C:\dev
