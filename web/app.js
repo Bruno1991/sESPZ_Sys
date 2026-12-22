@@ -484,7 +484,7 @@ function apagarCapturaSalva(id) {
 }
 
 function criarCrackState() {
-  const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true };
+  const base = { redes: null, varrendo: false, alvo: null, captura: null, hc: null, deauth: true, clone: false };
   const sal = lerCapturaLocal();
   if (sal) {
     const r = sal.resultado;
@@ -520,10 +520,12 @@ function iniciarCapturaCrack(alvo) {
   limparCapturaLocal();
   const f = crackState();
   f.hc = null;
-  const deauth = crackState().deauth !== false;
-  f.captura = { alvo, rodando: true, emMonitor: false, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0, deauth, resultado: null, btVaiCair: false };
+  const clone = crackState().clone === true;
+  const deauth = clone || crackState().deauth !== false;  // o Evil Twin depende do deauth
+  const metodo = clone ? 'clone' : 'monitor';
+  f.captura = { alvo, rodando: true, emMonitor: false, segundos: 0, segMax: 60, pacotes: 0, doAlvo: 0, eapol: 0, deauth, clone, resultado: null, btVaiCair: false };
   renderCrack();
-  chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal, deauth)
+  chamar('crack', 'capturar', alvo.ssid, alvo.bssid, alvo.canal, deauth, metodo)
     .catch((err) => { limparTimersCaptura(); f.captura.rodando = false; renderCrack(); showError(err); });
 }
 
@@ -628,6 +630,7 @@ conexao.ouvir('crack', 'capturando', (d) => {
   c.btVaiCair = true;
   c.segMax = d.segundos || 60;
   c.deauth = d.deauth !== false;
+  c.clone = d.metodo === 'clone';
   limparTimersCaptura();
   monitorTimer = setTimeout(() => {
     monitorTimer = null;
@@ -729,8 +732,11 @@ function drawCrack(panel) {
 
   const pode = Boolean(alvo);
   panel.append(el('label', { className: 'crack-deauth' },
-    el('input', { type: 'checkbox', checked: f.deauth !== false, onchange: (e) => { f.deauth = e.target.checked; } }),
+    el('input', { type: 'checkbox', checked: f.deauth !== false, disabled: f.clone === true, onchange: (e) => { f.deauth = e.target.checked; } }),
     ' Forçar reconexão (deauth) na rede alvo — derruba os aparelhos da SUA rede para o handshake aparecer sozinho'));
+  panel.append(el('label', { className: 'crack-deauth' },
+    el('input', { type: 'checkbox', checked: f.clone === true, onchange: (e) => { f.clone = e.target.checked; renderCrack(); } }),
+    ' Evil Twin (clona o AP) — sobe um gêmeo da rede (mesmo nome/MAC) que ajuda a derrubar quem ignora deauth. Não vence PMF/WPA3.'));
   panel.append(el('div', { className: 'buttons' },
     button('Capturar PMKID / Handshake', () => iniciarCapturaCrack(alvo), { ico: 'play', cls: 'primary', disabled: !pode })),
   el('p', { className: 'muted' }, f.deauth !== false
@@ -870,7 +876,7 @@ function desenharCaptura(box, c) {
       passosCapturaCrack(segMax),
     );
   } else {
-    const extra = c.deauth !== false ? ` · deauth ${c.deauthEnv ?? 0} (${c.estacoes ?? 0} estações)` : '';
+    const extra = (c.clone ? ' · Evil Twin' : '') + (c.deauth !== false ? ` · deauth ${c.deauthEnv ?? 0} (${c.estacoes ?? 0} estações)` : '');
     filhos.push(
       el('div', { className: 'crack-prog' },
         el('progress', { max: segMax, value: Math.min(segs, segMax) }),

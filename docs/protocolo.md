@@ -107,7 +107,7 @@ entrada e a captura do ESPZcrack para.
 ← {"t":"evento","mod":"sistema","nome":"redes","dados":{"redes":[],"erro":"A busca não começou; tente de novo"}}
 ← {"t":"evento","mod":"sistema","nome":"wifi","dados":{"ok":true,"ip":"10.9.21.14"}}
 ← {"t":"evento","mod":"crack","nome":"redes","dados":{"redes":[{"ssid":"Casa","bssid":"AA:BB:...","canal":6,"rssi":-52,"seguranca":"WPA2","oculta":false}]}}
-← {"t":"evento","mod":"crack","nome":"capturando","dados":{"ssid":"Casa","canal":6,"segundos":60,"deauth":true}}   o BT vai cair já já
+← {"t":"evento","mod":"crack","nome":"capturando","dados":{"ssid":"Casa","canal":6,"segundos":60,"deauth":true,"metodo":"monitor"}}   o BT vai cair já já
 ← {"t":"evento","mod":"crack","nome":"progresso","dados":{"pacotes":312,"doAlvo":40,"eapol":2,"deauth":36,"estacoes":2,"segundos":18,"rodando":true}}
 ← {"t":"evento","mod":"crack","nome":"resultado","dados":{"capturou":true,"tipo":"handshake","hc22000":"WPA*02*...","pcap":"<base64>","rede":"Casa","segundos":18,"pacotes":420,"doAlvo":420,"eapol":2}}
 ← {"t":"estado", ...como sistema.info..., "ble":true, "wifi":true}   ao mudar, ou a cada 5 s
@@ -125,13 +125,17 @@ real, nada de material de captura fica gravado no aparelho. Categorias atuais: *
 - **ESPZcrack** (`crack`): captura de handshake da própria rede para estudo.
   - `scan`: lista as redes por perto (nome, BSSID, canal, sinal, segurança, oculta) no evento `crack/redes`. Reaproveita
     a varredura para escolher o alvo.
-  - `capturar` (`ssid, bssid, canal, deauth?`): entra em modo monitor (promíscuo) no canal do alvo e captura o
+  - `capturar` (`ssid, bssid, canal, deauth?, metodo?`): entra em modo monitor (promíscuo) no canal do alvo e captura o
     handshake dos quadros EAPOL. Pega os dois materiais que servem ao hashcat, conforme vêm: o **PMKID** (M1, `WPA*01`;
     PMKID zerado é ignorado) e o **handshake completo** (M1 ANonce + M2 SNonce/MIC, `WPA*02`). Com `deauth` ligado
     (padrão), o ESP **injeta quadros de deauth** nas estações do alvo (broadcast + dirigido às estações vistas, motivo
     0x07) a cada `CRACK_DEAUTH_INTERVALO_MS`: elas caem e reconectam, e o handshake passa pelo monitor sem ninguém
     reconectar à mão. É injeção 802.11 crua (`ieee80211_raw_frame_sanity_check` desligado + `esp_wifi_80211_tx`), só na
-    própria rede. `deauth:false` volta à captura passiva (espera uma (re)conexão natural). Vai avisando
+    própria rede. `deauth:false` volta à captura passiva (espera uma (re)conexão natural). O arg `metodo` escolhe entre
+    `"monitor"` (padrão) e `"clone"` (**Evil Twin**): no clone o ESP sobe um SoftAP CLONADO do alvo (mesmo MAC/SSID/canal,
+    WPA2 com senha fictícia) junto do monitor, e o deauth passa a sair pela interface de AP (origem = BSSID real) para
+    empurrar a estação a reassociar na rede REAL — o handshake WPA*02 é pego pelo monitor como sempre (não se captura o
+    clone, então não há problema de self-TX). O clone **não vence PMF/802.11w**. Vai avisando
     `crack/progresso` (pacotes, doAlvo, eapol, deauth enviados, estações, segundos) e, ao pegar, manda `crack/resultado` com `tipo`
     (`pmkid`, `handshake` ou `pmkid+handshake`) e o `hc22000` (uma ou duas linhas) para quebrar no PC
     (`hashcat -m 22000`) ou no A23. O resultado também traz `pcap`: um `.pcap` (base64, LINKTYPE_IEEE802_11) com os

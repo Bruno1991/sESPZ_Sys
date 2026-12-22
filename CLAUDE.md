@@ -51,8 +51,10 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
     ESPZcrack pausa a rede (`redePausar`), põe o Wi-Fi em modo monitor no canal do alvo e captura os quadros EAPOL:
     PMKID do M1 (`WPA*01`, PMKID zerado é ignorado) e handshake completo M1+M2 (`WPA*02`). Com `deauth` (arg de
     `capturar`, padrão ligado) o ESP injeta quadros de deauth nas estações do alvo (`ieee80211_raw_frame_sanity_check`
-    desligado + `esp_wifi_80211_tx`) para forçar a reconexão; `deauth:false` é passivo. Código do zero (MIT), sem
-    Marauder/ESP32-Deauther (GPLv3).
+    desligado + `esp_wifi_80211_tx`) para forçar a reconexão; `deauth:false` é passivo. O arg `metodo` (`"monitor"`
+    padrão ou `"clone"`) liga o **Evil Twin**: sobe um SoftAP clonado do alvo (mesmo MAC/SSID/canal) junto do monitor e
+    manda o deauth pela interface de AP; captura o handshake da rede REAL (não do clone), não vence PMF. Código do zero
+    (MIT), sem Marauder/ESP32-Deauther (GPLv3). O resultado traz também um `.pcap` (base64) dos quadros EAPOL vistos.
 - **Página** (`web/`):
   - Mesma moldura e componentes do Craft Panel; `xp.css` e os SVGs são cópia sem alteração do classic-stylesheets.
   - Texto entra só por `textContent`.
