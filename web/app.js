@@ -1272,6 +1272,54 @@ function exportarChaves(chaves) {
   baixarTexto('keydb.txt', texto);
 }
 
+// Texto do arquivo .txt de uma rede: SSID, BSSID e senha numa linha.
+function txtRedeKeyDb(c) {
+  return `${c.ssid || c.nome} | ${c.bssid || ''} | ${c.senha}\n`;
+}
+
+// Um "arquivo" da galeria: ícone de bloco de notas + nome, clicável para baixar.
+function arquivoKeyDb(nome, onclick, titulo) {
+  return el('button', { className: 'keydb-arquivo', title: titulo || nome, onclick },
+    icon('notepad', true), el('span', {}, nome));
+}
+
+// Cartão da galeria: a rede e seus arquivos (.txt da senha, .hc22000, .pcap) com ícone de bloco de notas.
+function cartaoKeyDb(c, pc) {
+  const base = nomeArquivoRede(c.nome);
+  const arquivos = [];
+  if (c.senha) arquivos.push(arquivoKeyDb(`${base}.txt`, () => baixarTexto(`${base}.txt`, txtRedeKeyDb(c)), 'SSID + senha'));
+  if (c.hc22000) arquivos.push(arquivoKeyDb(`${base}.hc22000`, () => baixarTexto(`${base}.hc22000`, c.hc22000)));
+  if (c.pcap) arquivos.push(arquivoKeyDb(`${base}.pcap`, () => baixarBinarioB64(`${base}.pcap`, c.pcap)));
+  const acoes = [
+    c.hc22000 && pc ? button('Quebrar', () => abrirNoCrack(c.capId), { ico: 'key', cls: 'primary small' }) : null,
+    button('Apagar', () => apagarRedeKeyDb(c), { ico: 'trash', cls: 'small' }),
+  ];
+  return el('div', { className: 'rede-cartao' },
+    el('div', { className: 'rede-cab' }, el('b', {}, c.nome), c.senha ? icon('key') : null),
+    el('small', { className: 'muted' }, c.bssid || '(sem BSSID)'),
+    arquivos.length ? el('div', { className: 'keydb-arquivos' }, ...arquivos) : el('span', { className: 'muted' }, 'sem arquivos'),
+    el('div', { className: 'buttons' }, ...acoes));
+}
+
+// Ficha da vista em lista: detalhe completo, senha e .hc22000 visíveis.
+function fichaKeyDb(c, pc) {
+  const base = nomeArquivoRede(c.nome);
+  const quando = c.quando ? new Date(c.quando).toLocaleString('pt-BR') : '-';
+  const detalhe = [c.bssid || '(sem BSSID)', c.seguranca || null, c.canal ? `canal ${c.canal}` : null,
+    c.tipo ? tipoCurto(c.tipo) : null, quando].filter(Boolean).join(' · ');
+  const corpo = [el('p', { className: 'muted' }, detalhe)];
+  if (c.senha) corpo.push(note('ok', 'Senha:'), el('pre', { className: 'hc' }, c.senha));
+  if (c.hc22000) corpo.push(el('p', { className: 'muted' }, '.hc22000:'), el('pre', { className: 'hc' }, c.hc22000));
+  const acoes = [
+    c.senha ? button('Salvar .txt', () => baixarTexto(`${base}.txt`, txtRedeKeyDb(c)), { ico: 'disk' }) : null,
+    c.hc22000 ? button('Salvar .hc22000', () => baixarTexto(`${base}.hc22000`, c.hc22000), { ico: 'disk' }) : null,
+    c.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${base}.pcap`, c.pcap), { ico: 'disk' }) : null,
+    c.hc22000 && pc ? button('Quebrar', () => abrirNoCrack(c.capId), { ico: 'key', cls: 'primary' }) : null,
+    button('Apagar', () => apagarRedeKeyDb(c), { ico: 'trash' }),
+  ];
+  return fieldset(c.nome, el('div', {}, ...corpo, el('div', { className: 'buttons' }, ...acoes)));
+}
+
 function drawKeyDb(panel) {
   const pc = window.__ESPZ_PC__ === true;
   if (pc && keydbCache().chaves === null) carregarChaves();  // senhas só existem no servidor do PC
@@ -1293,23 +1341,17 @@ function drawKeyDb(panel) {
     panel.append(el('p', { className: 'empty' }, 'Nenhuma rede ainda. Capture um handshake (ferramenta Captura de handshake) ou importe um .hc22000.'));
     return;
   }
-  for (const c of redes) {
-    const quando = c.quando ? new Date(c.quando).toLocaleString('pt-BR') : '-';
-    const detalhe = [c.bssid || '(sem BSSID)', c.seguranca || null, c.canal ? `canal ${c.canal}` : null,
-      c.tipo ? tipoCurto(c.tipo) : null, quando].filter(Boolean).join(' · ');
-    const corpo = [el('p', { className: 'muted' }, detalhe)];
-    if (c.senha) corpo.push(note('ok', 'Senha:'), el('pre', { className: 'hc' }, c.senha));
-    if (c.hc22000) corpo.push(el('p', { className: 'muted' }, '.hc22000:'), el('pre', { className: 'hc' }, c.hc22000));
-    const acoes = [
-      c.hc22000 ? button('Salvar .hc22000', () => baixarTexto(`${nomeArquivoRede(c.nome)}.hc22000`, c.hc22000), { ico: 'disk' }) : null,
-      c.pcap ? button('Salvar .pcap', () => baixarBinarioB64(`${nomeArquivoRede(c.nome)}.pcap`, c.pcap), { ico: 'disk' }) : null,
-      c.hc22000 && pc ? button('Quebrar', () => abrirNoCrack(c.capId), { ico: 'key', cls: 'primary' }) : null,
-      button('Apagar', () => apagarRedeKeyDb(c), { ico: 'trash' }),
-    ];
-    panel.append(fieldset(c.nome, el('div', {},
-      ...corpo,
-      el('div', { className: 'buttons' }, ...acoes))));
+
+  const galeria = keydbCache().vista !== 'lista';  // padrão: galeria (ícones de bloco de notas)
+  panel.append(el('div', { className: 'row' },
+    button('Galeria', () => { keydbCache().vista = 'galeria'; renderKeyDb(); }, { cls: 'small' + (galeria ? ' primary' : '') }),
+    button('Lista', () => { keydbCache().vista = 'lista'; renderKeyDb(); }, { cls: 'small' + (galeria ? '' : ' primary') })));
+
+  if (galeria) {
+    panel.append(el('div', { className: 'ferr-grade' }, ...redes.map((c) => cartaoKeyDb(c, pc))));
+    return;
   }
+  for (const c of redes) panel.append(fichaKeyDb(c, pc));
 }
 
 function desenharCaptura(box, c) {

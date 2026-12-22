@@ -172,6 +172,12 @@ progress { width: 100%; }
 .rede-cartao > small { overflow-wrap: anywhere; }
 .rede-cartao .rede-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 
+/* Key DB (galeria): arquivos de cada rede como ícones de bloco de notas */
+.keydb-arquivos { display: flex; flex-wrap: wrap; gap: 6px; }
+.keydb-arquivo { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 66px; padding: 4px; border: 1px solid transparent; background: none; cursor: pointer; font-size: 11px; }
+.keydb-arquivo:hover { border-color: #a9a9a9; background: #eef3ff; }
+.keydb-arquivo span { overflow-wrap: anywhere; text-align: center; line-height: 1.15; color: #003399; }
+
 /* ESPZcrack: progresso, passos e saída hc22000/hashcat */
 .crack-prog { margin: 8px 0; }
 .crack-fase { margin: 4px 0 0; font-size: 12px; }

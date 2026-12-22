@@ -75,8 +75,10 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
     valor na prévia). O **Key DB** é uma **galeria por rede** (absorveu a antiga aba Capturas): junta, por BSSID
     (senão SSID), a captura `.hc22000`/`.pcap` (localStorage, aparece no celular e no PC) e, no PC, a senha recuperada
     pelo Crack, que grava sozinho ao achar (o cliente POSTa em `/crack/chaves/salvar` com os metadados da captura,
-    guardado em `servidor/chaves.json`, fora do git e SEPARADO do log). Dá para importar `.hc22000`, salvar/exportar e
-    apagar (não há adição manual). **Não existe mais a aba Capturas** nem a página `/crack` do servidor.
+    guardado em `servidor/chaves.json`, fora do git e SEPARADO do log). Tem alternador **Galeria/Lista**: a **Galeria**
+    (padrão) mostra cada rede num cartão com seus arquivos (`.txt` = SSID + senha, `.hc22000`, `.pcap`) como **ícones
+    de bloco de notas** (símbolo `notepad`) clicáveis para baixar, ao lado do SSID; a **Lista** abre a ficha completa
+    (detalhe, senha e hc22000 visíveis). Dá para importar `.hc22000`, salvar/exportar e apagar (não há adição manual). **Não existe mais a aba Capturas** nem a página `/crack` do servidor.
   - `ferramentas/embutir_web.py` (extra_script do PlatformIO) gzipa `web/` para `web_embutida.h`, fora do git.
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma
