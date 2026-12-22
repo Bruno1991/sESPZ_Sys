@@ -39,3 +39,4 @@
 #define CRACK_DEAUTH_INTERVALO_MS 2500  // intervalo entre rajadas de deauth durante a captura
 #define CRACK_DEAUTH_RAJADA 4           // quadros por destino em cada rajada
 #define CRACK_DEAUTH_ESTACOES 8         // estações distintas do alvo lembradas para deauth dirigido
+#define CRACK_DEAUTH_PAUSA_MS 3000      // ao ver EAPOL (handshake em andamento), pausa o deauth esse tempo p/ não cortar o M2
