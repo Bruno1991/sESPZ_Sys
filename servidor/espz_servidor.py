@@ -14,6 +14,9 @@ http://127.0.0.1:8765/crack — só na própria rede, é estudo autorizado.
 
 Só stdlib + pyserial (já no .venv do projeto). Uso:
     .venv/Scripts/python servidor/espz_servidor.py [--porta-com COM3] [--host 127.0.0.1] [--http 8765] [--baud 115200]
+    .venv/Scripts/python servidor/espz_servidor.py --parar      # encerra o servidor e libera a COM (ex.: antes de gravar)
+
+É instância única: subir de novo DERRUBA a anterior (libera a COM3); --nao-trocar recusa em vez de derrubar.
 """
 import argparse
 import base64
@@ -834,6 +837,84 @@ poll();
         return pag.replace("__ROCK__", rock).replace("__AVISO__", aviso).encode("utf-8")
 
 
+# ---------------------------------------------------------------- instância única
+# O servidor abre a COM3. Se duas instâncias sobem, uma segura a porta e trava a gravação do firmware. Para não
+# acumular, cada instância registra o PID num arquivo (REGISTRO); ao subir, uma nova DERRUBA as anteriores (ou recusa
+# com --nao-trocar), e --parar encerra todas sem subir servidor. Só processos python vivos são mexidos.
+REGISTRO = os.path.join(RAIZ, "espz_servidor.pids")
+
+
+def _proc_python(pid):
+    """True se o PID existe e é um processo python (evita matar um PID reaproveitado por outro programa)."""
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)  # POSIX: sinal 0 só checa a existência
+            return True
+        except OSError:
+            return False
+    try:
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                           capture_output=True, text=True, timeout=5)
+        return r.stdout.strip().lower().startswith('"python')
+    except Exception:
+        return False
+
+
+def _matar(pid):
+    if os.name != "nt":
+        try:
+            os.kill(pid, 15)  # SIGTERM
+        except OSError:
+            pass
+        return
+    subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"], capture_output=True, timeout=10)
+
+
+def _ler_registro():
+    try:
+        with open(REGISTRO) as f:
+            return [int(x) for x in f.read().split() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def _gravar_registro(pids):
+    try:
+        if pids:
+            with open(REGISTRO, "w") as f:
+                f.write("\n".join(str(p) for p in pids))
+        elif os.path.exists(REGISTRO):
+            os.remove(REGISTRO)
+    except Exception:
+        pass
+
+
+def parar_servidores(exceto=None):
+    """Derruba as instâncias registradas (menos 'exceto' e a própria). Devolve os PIDs mortos."""
+    mortos = []
+    for pid in _ler_registro():
+        if pid == exceto or pid == os.getpid():
+            continue
+        if _proc_python(pid):
+            _matar(pid)
+            mortos.append(pid)
+    _gravar_registro([exceto] if (exceto and _proc_python(exceto)) else [])
+    return mortos
+
+
+def registrar_pid():
+    pids = [p for p in _ler_registro() if _proc_python(p)]
+    if os.getpid() not in pids:
+        pids.append(os.getpid())
+    _gravar_registro(pids)
+
+
+def desregistrar_pid():
+    _gravar_registro([p for p in _ler_registro() if p != os.getpid() and _proc_python(p)])
+
+
 def main():
     ap = argparse.ArgumentParser(description="Servidor do ESPZ no PC (USB serial).")
     ap.add_argument("--porta-com", default="COM3")
@@ -843,7 +924,27 @@ def main():
     ap.add_argument("--hashcat", default=None, help="caminho do hashcat.exe (padrão: PATH ou C:\\dev\\hashcat*)")
     ap.add_argument("--rockyou", default=ROCKYOU)
     ap.add_argument("--rule", default=None, help="caminho do best64.rule (padrão: rules/best64.rule do hashcat)")
+    ap.add_argument("--parar", action="store_true", help="encerra os servidores em execução e sai (libera a COM)")
+    ap.add_argument("--nao-trocar", action="store_true",
+                    help="se já houver servidor rodando, recusa em vez de derrubá-lo")
     args = ap.parse_args()
+
+    if args.parar:
+        mortos = parar_servidores()
+        print("parei: " + (", ".join(map(str, mortos)) if mortos else "nenhum servidor rodando"))
+        return
+
+    # Instância única: derruba as anteriores (libera a COM) ou recusa com --nao-trocar.
+    outros = [p for p in _ler_registro() if p != os.getpid() and _proc_python(p)]
+    if outros:
+        if args.nao_trocar:
+            print(f"já há servidor rodando (PID {', '.join(map(str, outros))}). Use --parar ou --nao-trocar não.")
+            return
+        for p in outros:
+            _matar(p)
+        print(f"derrubei a instância anterior (PID {', '.join(map(str, outros))}) para liberar a {args.porta_com}")
+        time.sleep(0.8)  # dá tempo de a COM ser liberada
+    registrar_pid()
 
     ser = None
     try:
@@ -892,6 +993,7 @@ def main():
         if ser:
             ser.close()
         log.fechar()
+        desregistrar_pid()
 
 
 if __name__ == "__main__":

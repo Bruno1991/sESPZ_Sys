@@ -25,14 +25,21 @@ pelo servidor (`/__espz_log.js`), o arquivo do disco não muda.
 ```bash
 .venv/Scripts/python servidor/espz_servidor.py                 # COM3, http 8765
 .venv/Scripts/python servidor/espz_servidor.py --porta-com COM4 --http 9000 --baud 115200
+.venv/Scripts/python servidor/espz_servidor.py --parar         # encerra o servidor e libera a COM
 ```
 
 Abra `http://localhost:8765` no navegador, crie/entre com o PIN como no app. O log fica em
 `http://localhost:8765/logs` (ou `/logs.json`).
 
+**Instância única:** o servidor abre a COM3 e, se outra instância já a tem, antes acumulavam processos que
+travavam a gravação do firmware. Agora, ao subir, o servidor **derruba a instância anterior** (libera a COM) e
+assume; use `--nao-trocar` para, em vez disso, recusar se já houver um rodando. Para gravar o firmware sem Ctrl+C,
+rode `--parar` antes — ele encerra o servidor em execução e devolve a porta. O registro de PIDs fica em
+`servidor/espz_servidor.pids` (fora do git); só processos python vivos são encerrados.
+
 > A COM3 tem que ser o CP2102 (`VID_10C4`) — o celular Samsung também cria uma porta COM. Confira com
-> `.venv/Scripts/python -m serial.tools.list_ports -v`. Pare o servidor (Ctrl+C) antes de gravar o firmware: ele
-> segura a porta. Sem o ESP plugado o servidor sobe mesmo assim (só `/crack` e `/logs`).
+> `.venv/Scripts/python -m serial.tools.list_ports -v`. Sem o ESP plugado o servidor sobe mesmo assim (só `/crack`
+> e `/logs`).
 
 ## Testar .hc22000 (hashcat)
 

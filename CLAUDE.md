@@ -65,8 +65,10 @@ os vãos com 0xFF. Para atualizar o aparelho do dono, grave só o programa em `0
 - **Servidor PC** (`servidor/espz_servidor.py`, só stdlib + pyserial): abre a COM (CP2102), serve `web/` em
   `http://localhost:8765` e faz a ponte WebSocket↔serial — o terceiro transporte do firmware (`CANAL_SERIAL`, uma
   mensagem JSON por linha). É o transporte que não cai na captura do ESPZcrack. Guarda todo o tráfego e os erros de
-  JS do app num SQLite (`espz_log.sqlite`, fora do git) visível em `/logs`. Pare o servidor antes de gravar o
-  firmware (segura a COM). WebSocket feito à mão (RFC 6455) para reaproveitar a página sem alterá-la.
+  JS do app num SQLite (`espz_log.sqlite`, fora do git) visível em `/logs`. É **instância única**: subir de novo
+  derruba a anterior (libera a COM) e `--parar` encerra o servidor sem subir outro — use antes de gravar o firmware,
+  que precisa da COM (PIDs em `servidor/espz_servidor.pids`, fora do git). WebSocket feito à mão (RFC 6455) para
+  reaproveitar a página sem alterá-la.
 - **Android** (`android/`, `br.saile.espz`):
   - Uma Activity com WebView (`WebViewAssetLoader`, `https://appassets.androidplatform.net/web/`) e `PonteJs` (`EspzNativo`).
   - `Ble.kt`: último endereço primeiro, depois procura; MTU 247, fila de escrita.

@@ -6,4 +6,5 @@ firmware/src/web_embutida.h
 servidor/*.sqlite
 servidor/*.sqlite-shm
 servidor/*.sqlite-wal
+servidor/*.pids
 servidor/wordlists/
